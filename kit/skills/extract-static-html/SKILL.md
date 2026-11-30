@@ -16,7 +16,7 @@ Extract a self-contained static HTML file from any web application.
 
 ## Which Strategy to Use
 
-You MUST ask the user to choose which strategy to use before proceeding. Present the options clearly, **recommend Strategy A** as the preferred default, and **provide a brief pros/cons summary** for each option to help them make an informed decision.
+Use Strategy A when the app runs locally with no auth wall. Use Strategy B when the page needs clicks or form input first. Say which strategy you picked.
 
 | | Strategy A (Puppeteer) | Strategy B (Browser Subagent) |
 | :--- | :--- | :--- |
@@ -25,13 +25,6 @@ You MUST ask the user to choose which strategy to use before proceeding. Present
 | **Setup** | **Zero — no mock needed** | Zero — no mock needed |
 | **Framework** | **Any** | Any |
 | **Output** | **Writes to file, not the agent context (viewport capped at 7680x4320)** | May truncate in agent context |
-
-> [!WARNING]
-> **Checkpoint — User Confirmation Required.**
-> You **MUST** ask the user which strategy they prefer before proceeding.
-> Present the comparison table above, recommend Strategy A as the default, and
-> wait for explicit approval. Do **NOT** make the decision yourself or proceed
-> until the user confirms.
 
 ***
 
@@ -48,13 +41,7 @@ Launches headless Chrome, captures the fully rendered DOM, and produces a self-c
 
 1.  **Start the App** and note the port.
 
-    > [!WARNING]
-    > **Checkpoint — User Confirmation Required.**
-    > After starting the local server, you **MUST** pause and ask the user for
-    > confirmation before running the snapshot script or launching a browser
-    > subagent. Report the URL and port to the user so they can verify the app
-    > is running and rendering correctly. Do **NOT** proceed to the snapshot
-    > step until the user confirms.
+    > Report the URL and port.
 
 2.  **Run the Snapshot Script**:
     ```bash
@@ -122,7 +109,7 @@ Launches headless Chrome, captures the fully rendered DOM, and produces a self-c
 | :--- | :--- |
 | Images missing | Increase `--wait` |
 | Images show as broken after server stops | Verify `srcset` was inlined — check log for "Inlined N images". If `srcset` URLs failed, they are auto-removed so `src` (inlined) is used. |
-| Icons display as text / Serif unstyled font | Ensure `scripts/snapshot.ts` captures CSSOM from `document.styleSheets` (step 0) and same-origin icon fonts (`@font-face`) are inlined as base64 data URIs. |
+| Icons display as text / Serif unstyled font | Ensure `scripts/snapshot.ts` captures CSSOM from `document.styleSheets` (see Step 2) and same-origin icon fonts (`@font-face`) are inlined as base64 data URIs. |
 | Next.js `/_next/image` not inlined | Ensure the dev server is running when snapshot runs — the script fetches optimized images from the running server. |
 | Dark mode not applied | `--html-class dark` |
 | Cookie banner in output | `--remove-fixed` |

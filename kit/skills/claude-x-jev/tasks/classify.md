@@ -55,7 +55,7 @@ Show the first five error messages. HTTP 402 is credits; 401 is the key; 429 is 
 </step>
 
 <step name="report" priority="last">
-Present with `templates/run-report.md`: label distribution, sure versus unsure, cost, and where the file is. Offer the natural next moves: `/jev-route` to hand the unsure slice to Claude, `/jev-tune` once some labels are checked by a person, `/jev-watch` to run this on a schedule.
+Present with `templates/run-report.md`: label distribution, sure versus unsure, cost, and where the file is. Offer the natural next moves: `/claude-x-jev route` to hand the unsure slice to Claude, `/claude-x-jev tune` once some labels are checked by a person, `/claude-x-jev watch` to run this on a schedule.
 </step>
 
 </steps>

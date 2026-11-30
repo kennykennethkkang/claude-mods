@@ -731,24 +731,6 @@ ScrollTrigger.defaults({
 });
 ```
 
-## Resources
-
-This skill includes bundled resources:
-
-### references/
-- `api_reference.md`: Quick API reference (tween methods, timeline methods, ScrollTrigger properties)
-- `easing_guide.md`: Visual easing reference with use cases
-- `common_patterns.md`: Copy-paste patterns for common scenarios
-
-### scripts/
-- `generate_animation.py`: Generate boilerplate GSAP code
-- `timeline_builder.py`: Interactive timeline sequence builder
-
-### assets/
-- `starter_scroll/`: Complete scroll-driven site template
-- `easings/`: Easing visualization HTML tool
-- `examples/`: Real-world ScrollTrigger examples
-
 ## When to Use This Skill
 
 Use this skill when:
@@ -760,6 +742,3 @@ Use this skill when:
 - Integrating animations with Three.js or React
 - Building scrollytelling websites
 - Creating interactive UI transitions
-
-For Three.js-specific animations, also reference the **threejs-webgl** skill.
-For React components with built-in animations, reference the **motion-framer** skill.

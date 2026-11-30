@@ -9,7 +9,7 @@ As an operator, I want new emails, leads, or comments sorted the moment they arr
 <when-to-use>
 - "Run this every hour", "keep the inbox sorted", "on cron"
 - Handing the sorting step to n8n, launchd, cron, or a CI job
-- Any preset that has passed `/jev-tune` and `checklists/before-autoroute.md`
+- Any preset that has passed `/claude-x-jev tune` and `checklists/before-autoroute.md`
 </when-to-use>
 
 <context>
@@ -50,7 +50,7 @@ jev.py reads the key Switchboard saved (its Keychain entry, else ~/.claude/switc
 </step>
 
 <step name="first_run_and_handoff" priority="last">
-Run the runner by hand once and read the summary line from its log. Confirm the dated output folder exists with the three files. Then say what consumes each: sure files feed the action step, unsure items feed `/jev-route`'s Claude pass or a person, and the log is where a 402 or a 401 will show up.
+Run the runner by hand once and read the summary line from its log. Confirm the dated output folder exists with the three files. Then say what consumes each: sure files feed the action step, unsure items feed `/claude-x-jev route`'s Claude pass or a person, and the log is where a 402 or a 401 will show up.
 </step>
 
 </steps>

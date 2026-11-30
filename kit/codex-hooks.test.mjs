@@ -1,13 +1,13 @@
 // Codex hook script: the guards on PreToolUse and the done-check hold on Stop.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GUARD_MODS, claimGuard, fallbackDeny, refreshCopy, preToolUse, paidGuard, tabsHold, post, stop, rolloutRows } from './codex-hooks.mjs'
+import { GUARD_MODS, guardCopyFiles, claimGuard, fallbackDeny, refreshCopy, preToolUse, paidGuard, tabsHold, post, stop, rolloutRows } from './codex-hooks.mjs'
 import { codexGuardFiles, codexRoleNames, mergeCodexHooks } from './kit.mjs'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -225,11 +225,12 @@ test('an installed copy rebuilds a mod the repo changed after install', () => {
   const guard = mkdtempSync(join(tmpdir(), 'guard-'))
   try {
     // A fake repo: the real hook and mods, then bash-approve edited to refuse a marker command.
-    for (const rel of ['kit/codex-hooks.mjs', 'kit/guard-mods.json', ...GUARD_MODS.map(m => `${m}/hooks/register.ts`)]) {
+    const present = guardCopyFiles(GUARD_MODS).map(([, from]) => from).filter(from => existsSync(join(REPO, from)))
+    for (const rel of present) {
       mkdirSync(dirname(join(root, rel)), { recursive: true })
       writeFileSync(join(root, rel), readFileSync(join(REPO, rel)))
     }
-    assert.equal(refreshCopy(guard, root), 2 + GUARD_MODS.length)
+    assert.equal(refreshCopy(guard, root), present.length)
     writeFileSync(join(guard, 'source.json'), JSON.stringify({ root }))
     assert.equal(refreshCopy(guard, root), 0)
     const ba = join(root, 'bash-approve/hooks/register.ts')
@@ -239,6 +240,11 @@ test('an installed copy rebuilds a mod the repo changed after install', () => {
     const r = runHook(join(guard, 'codex-hooks.mjs'), bash('echo zz-marker'))
     assert.match(r.stdout, /marker/)
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(guard, { recursive: true, force: true }) }
+})
+
+test('the guard copy carries the vendored detector beside repo-rules', () => {
+  const files = codexGuardFiles(r => readFileSync(join(REPO, r), 'utf8'), stripTypeScriptTypes).map(([p]) => p)
+  assert.ok(files.includes('repo-rules/hooks/vendor/avoid-ai-writing/patterns.js'))
 })
 
 test('the installed guard carries every mod in guard-mods.json', () => {

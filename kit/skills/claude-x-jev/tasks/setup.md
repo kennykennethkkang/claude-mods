@@ -64,7 +64,7 @@ Say plainly that Jev is cheap but not free, and that a zero balance fails every 
 </step>
 
 <step name="optional_mcp">
-Offer, do not require, the OpenRouter MCP. It gives `/jev-status` richer data (credits, endpoint uptime, docs search) but it cannot call Jev itself, because the MCP's chat tool uses the chat endpoint and Jev lives on the decisions endpoint. If they want it:
+Offer, do not require, the OpenRouter MCP. It gives `/claude-x-jev status` richer data (credits, endpoint uptime, docs search) but it cannot call Jev itself, because the MCP's chat tool uses the chat endpoint and Jev lives on the decisions endpoint. If they want it:
 
     claude mcp add --transport http openrouter https://mcp.openrouter.ai/mcp --header "Authorization: Bearer $OPENROUTER_API_KEY"
 
@@ -78,7 +78,7 @@ Ask with `AskUserQuestion`: pin `typesafe/jev-1.13` (stable; thresholds you tune
 <step name="write_install" priority="last">
 Update the frontmatter of `context/install.md` with a surgical Edit: `model`, `key_location`, `preset_dir`, `configured_on` (today's date). Run `checklists/setup-complete.md`. Flip `status: configured` last, only after every line passes, and mirror `configured: true` into the `SKILL.md` frontmatter.
 
-Close with the three commands most people want next: `/jev-classify` for a labelled sort, `/jev-route` to pre-sort a queue before Claude works it, `/jev-gate` to put a safety check in front of tool calls.
+Close with the three commands most people want next: `/claude-x-jev classify` for a labelled sort, `/claude-x-jev route` to pre-sort a queue before Claude works it, `/claude-x-jev gate` to put a safety check in front of tool calls.
 </step>
 
 </steps>

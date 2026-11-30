@@ -124,7 +124,7 @@ def api_key():
     key = env_key()
     if not key:
         die(
-            "OPENROUTER_API_KEY is not set. Paste it in Switchboard (Settings, Accounts, API keys), run /jev-setup, or:\n"
+            "OPENROUTER_API_KEY is not set. Paste it in Switchboard (Settings, Accounts, API keys), run /claude-x-jev setup, or:\n"
             "       export OPENROUTER_API_KEY=sk-or-...   (key from https://openrouter.ai/settings/keys)"
         )
     return key

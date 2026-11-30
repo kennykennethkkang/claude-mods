@@ -22,7 +22,7 @@ Use after any `ask`, `route`, `match`, or `verify` run. Short, numbers first, fi
 
 **Files:** `{results-path}` [and the sure / unsure paths for a route run]
 
-**Next:** [one of: /jev-route to hand the unsure slice to Claude · /jev-tune once N are checked by hand · /jev-watch to schedule it · fix label {label} first, it carried most of the unsure]
+**Next:** [one of: /claude-x-jev route to hand the unsure slice to Claude · /claude-x-jev tune once N are checked by hand · /claude-x-jev watch to schedule it · fix label {label} first, it carried most of the unsure]
 ```
 
 ## Field Documentation

@@ -52,7 +52,7 @@ Jev sorts, checks, scores, gates, verifies. Claude reads the unsure slice, write
 - **Comparing sequential Jev to parallel Claude.** Run both the way you would run them in production, then compare
 
 ## Sources
-- Full run data, 216 rows with both models' labels: the `jev-vs-claude` report folder in the author's workspace, 2026-09-25. Reproduce with `/jev-bench` on your own inbox
+- Full run data, 216 rows with both models' labels: the `jev-vs-claude` report folder in the author's workspace, 2026-09-25. Reproduce with `/claude-x-jev bench` on your own inbox
 - OpenRouter, "Jev" model page and documentation hub (openrouter.ai/typesafe/jev-1.13)
 
 </jev-vs-claude>

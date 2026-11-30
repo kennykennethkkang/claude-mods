@@ -1,3 +1,4 @@
+import { guardCopyFiles } from './codex-hooks.mjs'
 // The kit's pure parts, used by setup.mjs: what an export carries from this
 // machine, the steps a setup runs on another, how settings merge, and which
 // files never leave this machine.
@@ -284,11 +285,12 @@ export function mergeCodexHooks(cfg, command) {
 }
 
 /** The files of an installed Codex guard, as [path, text]: the hook beside type-stripped copies of the mods it loads. */
-export const codexGuardFiles = (read, strip) => [
-  ['codex-hooks.mjs', read('kit/codex-hooks.mjs')],
-  ['guard-mods.json', read('kit/guard-mods.json')],
-  ...JSON.parse(read('kit/guard-mods.json')).map(m => [`${m}/hooks/register.mjs`, strip(read(`${m}/hooks/register.ts`))]),
-]
+export const codexGuardFiles = (read, strip) => {
+  const mods = JSON.parse(read('kit/guard-mods.json'))
+  return guardCopyFiles(mods).flatMap(([to, from, ts]) => {
+    try { return [[to, ts ? strip(read(from)) : read(from)]] } catch (e) { if (from.includes('/vendor/')) return []; throw e }
+  })
+}
 
 /** Marks a ~/.claude/rules file the kit wrote; same text in Switchboard's hub/rules.ts. */
 export const PATH_RULE_MARK = '<!-- switchboard path rule: generated from kit/rules; edit the kit copy -->'

@@ -1,6 +1,6 @@
 # Bench Report Template
 
-Use after `/jev-bench`. Agreement is not accuracy; the disagreement reading is the report.
+Use after `/claude-x-jev bench`. Agreement is not accuracy; the disagreement reading is the report.
 
 ## File Template
 

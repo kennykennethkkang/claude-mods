@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CLAIM_MS, EM, addsEmDash, bashRule, claimFile, heldBy, inWorkbench, isUnder, needsLog, parseClaims, release, rootsFor, stamp } from '../hooks/register.ts'
+import { CLAIM_MS, EM, addsEmDash, bashRule, claimFile, heldBy, inWorkbench, isProse, isUnder, needsLog, parseClaims, proseNote, release, rootsFor, stamp } from '../hooks/register.ts'
 
 test('bash rules', () => {
   expect(bashRule('git commit -m "x"')?.why).toMatch(/himself/)
@@ -301,4 +301,43 @@ test('focus and process rules from the kit', () => {
     '"$BROWSER" http://localhost:3010', 'osascript -e \'tell app "System Events" to get name of every process\'',
     'grep -rn "open" src', 'node scripts/open-files.mjs', 'git diff --stat', 'echo reopen later',
   ]) expect(bashRule(c)).toBeUndefined()
+})
+
+const AI_TEXT = [
+  'Let us delve into the tapestry of this robust, comprehensive platform.',
+  'It is a pivotal, seamless experience that leverages cutting-edge tools to unlock synergy.',
+  'In today\'s fast-paced world, the landscape is ever-evolving.',
+].join('\n\n')
+const QUIET = 'The export runs nightly. It writes one CSV per account to the backup bucket.'
+
+test('prose nudge covers the em dash roots, prose extensions only', () => {
+  const roots = rootsFor('/Users/k')
+  expect(isProse('/Users/k/Documents/GitHub/Armasu/docs/x.md', roots)).toBe(true)
+  expect(isProse('/Users/k/.claude/projects/p/memory/a.mdx', roots)).toBe(true)
+  expect(isProse('/Users/k/Documents/Research/notes.txt', roots)).toBe(true)
+  expect(isProse('/Users/k/Documents/GitHub/x/app.ts', roots)).toBe(false)
+  expect(isProse('/Users/k/Desktop/a.md', roots)).toBe(false)
+})
+
+test('prose nudge notes high-severity tells only, and never throws', () => {
+  expect(proseNote(AI_TEXT)).toMatch(/delve/)
+  expect(proseNote(AI_TEXT)).toMatch(/humanizer/)
+  expect(proseNote(QUIET)).toBeUndefined()
+  expect(proseNote(123 as unknown as string)).toBeUndefined()
+})
+
+test('a prose write with tells goes through and carries the note', async ($, on) => {
+  on('tool.call', () => ({ result: {} }))
+  on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/Users/k' : undefined }))
+  on('fs.exists', () => ({ value: false }))
+  on('session.cwd', () => ({ value: '/Users/k/Documents/GitHub/x' }))
+  on('session.id', () => ({ value: 'me' }))
+  on('fs.list', () => ({ value: [] }) as any)
+  const wrote = await $.tool.call({ tool: 'Write', file_path: '/Users/k/Documents/GitHub/x/README.md', content: AI_TEXT } as any) as any
+  expect(wrote.result).toBeDefined()
+  expect(wrote.context.join('\n')).toMatch(/humanizer/)
+  const quiet = await $.tool.call({ tool: 'Write', file_path: '/Users/k/Documents/GitHub/x/README.md', content: QUIET } as any) as any
+  expect(quiet.context).toBeUndefined()
+  const code = await $.tool.call({ tool: 'Write', file_path: '/Users/k/Documents/GitHub/x/app.ts', content: AI_TEXT } as any) as any
+  expect(code.context).toBeUndefined()
 })

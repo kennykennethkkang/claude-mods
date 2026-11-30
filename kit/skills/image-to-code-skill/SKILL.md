@@ -1,7 +1,7 @@
 ---
 name: image-to-code
 description: |
-  Elite website image-to-code skill for Codex. For visually important web tasks, it must first generate the design image(s) itself, deeply analyze them, then implement the website to match them as closely as possible. In Codex, it must prefer large, readable, section-specific images instead of tiny compressed boards, generate fresh standalone images for sections or detail views instead of cropping old ones, avoid lazy under-generation, avoid cards-inside-cards-inside-cards UI, and keep the hero clean, spacious, readable, and visible on a small laptop.
+  Elite website image-to-code skill for Codex. For visually important web tasks, it must first generate the design image(s) itself, deeply analyze them, then implement the website to match them as closely as possible. In Codex, it must prefer large, readable, section-specific images instead of tiny compressed boards, generate fresh standalone images for sections or detail views instead of cropping old ones, generate one reference image per major section, avoid cards-inside-cards-inside-cards UI, and keep the hero clean, spacious, readable, and visible on a small laptop.
 triggers:
   - "image to code"
   - "reference image to frontend"
@@ -129,7 +129,7 @@ Interpretation:
 - Prefer readability over squeezing too much into one image.
 - In Codex, bias strongly toward larger, more analyzable section images.
 - If more images would improve extraction quality, generate more images.
-- Do not be lazy with image count.
+- Generate one reference image per major section.
 - Default away from nested containers, excessive pills, tiny labels, and dashboard clutter.
 
 ---
@@ -159,7 +159,7 @@ The code is the translation layer.
 
 Generate enough images to make the design truly readable and extractable.
 
-Do not be lazy with image count.
+Generate one reference image per major section.
 
 If more images would improve:
 - text readability
@@ -1144,7 +1144,7 @@ When the user asks for a website design in an image-to-code workflow:
 4. inside Codex, prefer one large image per section
 5. generate additional detail/extraction images if text or components are too small
 6. generate more images whenever that improves readability or extraction quality
-7. do not be lazy with image count
+7. generate one reference image per major section
 8. do not crop old images for section extraction
 9. regenerate sections as fresh standalone images when needed
 10. choose a strong visual combination
@@ -1234,7 +1234,7 @@ Inside Codex, if the user wants multiple sections, prefer separate large section
 If a section still needs more clarity, generate an additional extraction-oriented image for that section.
 
 If more images would improve quality, generate more images.
-Do not be lazy with image count.
+Generate one reference image per major section.
 
 Do not crop previously generated images when a fresh section-specific image would preserve spacing, layout, and readability better.
 Generate a new clean image instead.

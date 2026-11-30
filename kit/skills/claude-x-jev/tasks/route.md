@@ -25,7 +25,7 @@ As an operator working an inbox or a lead list with Claude, I want the obvious c
 <steps>
 
 <step name="preset_and_bar" priority="first">
-Pick the preset (see `/jev-classify` for making one). Confirm the confidence bar: default 0.7 for choice and score, band 0.2 to 0.8 for noul. If the preset has been tuned (`/jev-tune`), its own thresholds apply. Say which questions block `_sure` and which are informational (threshold 0). Wait for response.
+Pick the preset (see `/claude-x-jev classify` for making one). Confirm the confidence bar: default 0.7 for choice and score, band 0.2 to 0.8 for noul. If the preset has been tuned (`/claude-x-jev tune`), its own thresholds apply. Say which questions block `_sure` and which are informational (threshold 0). Wait for response.
 </step>
 
 <step name="run_route">
@@ -51,7 +51,7 @@ Open `<name>.unsure.items.jsonl`. This is the only file Claude reads in full. Fo
 <step name="merge_and_report" priority="last">
 Merge the sure labels and Claude's labels into one results file with a `decided_by` column (`jev` or `claude`). Present with `templates/run-report.md`: counts by label, how many Jev decided alone, how many Claude read, the cost line, and the time.
 
-Then save Claude's labels for the unsure items as a truth file for `/jev-tune`, since a person or Claude just labelled exactly the items where the threshold matters.
+Then save Claude's labels for the unsure items as a truth file for `/claude-x-jev tune`, since a person or Claude just labelled exactly the items where the threshold matters.
 </step>
 
 </steps>
@@ -59,7 +59,7 @@ Then save Claude's labels for the unsure items as a truth file for `/jev-tune`, 
 <output>
 - `<name>.sure.jsonl`, `<name>.unsure.jsonl`, `<name>.unsure.items.jsonl`
 - One merged results file with `decided_by`
-- A truth file for the unsure slice, ready for `/jev-tune`
+- A truth file for the unsure slice, ready for `/claude-x-jev tune`
 </output>
 
 <acceptance-criteria>

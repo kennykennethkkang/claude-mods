@@ -111,13 +111,10 @@ Language policy:
 - Match the user's language for all prose and section headings.
 - Do not mix languages except for technical labels, commands, file paths, rule IDs, severity names, and verdict labels.
 - Keep the verdict labels exactly as `APPROVE`, `CAUTION`, and `REJECT`.
-- If the user writes in Chinese, write the report in Chinese.
-- If the user writes in English, write the report in English.
 
 Tone and formatting:
 
 - Use a polished, practical review tone.
-- Use sparse, purposeful emoji: one in the title, one near the verdict or risk line, and warning markers only for serious issues.
 - Prefer specific evidence over generic security advice.
 - Use tables only when they make scanning easier.
 - Omit empty sections.
@@ -126,7 +123,7 @@ Tone and formatting:
 Recommended report shape:
 
 ```text
-## 🛡️ Skill Inspector: `{skill-name}`
+## Skill Inspector: `{skill-name}`
 
 **Source:** {path-or-url}
 **Verdict:** {APPROVE | CAUTION | REJECT} {short meaning}

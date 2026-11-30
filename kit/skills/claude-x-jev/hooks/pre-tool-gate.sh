@@ -7,7 +7,7 @@
 # zero, ask otherwise. On ANY failure (no key, network, bad JSON) it prints nothing and
 # exits 0, which leaves Claude Code's normal permission prompt exactly as it was.
 #
-# Install (from the skill): /jev-gate install
+# Install (from the skill): /claude-x-jev gate install
 # Or by hand, in ~/.claude/settings.json:
 #   "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command",
 #     "command": "bash ~/.claude/skills/claude-x-jev/hooks/pre-tool-gate.sh" } ] } ] }

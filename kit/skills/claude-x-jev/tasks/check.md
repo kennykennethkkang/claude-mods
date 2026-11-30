@@ -34,7 +34,7 @@ Use an existing preset with a noul question, or write a one-question preset with
 </step>
 
 <step name="lint_dry_run_small_run">
-Same discipline as `/jev-classify`: `lint`, `--dry-run --limit 1`, then `--limit 5` and eyeball. Wait for response after the five.
+Same discipline as `/claude-x-jev classify`: `lint`, `--dry-run --limit 1`, then `--limit 5` and eyeball. Wait for response after the five.
 </step>
 
 <step name="full_run">
@@ -42,7 +42,7 @@ Same discipline as `/jev-classify`: `lint`, `--dry-run --limit 1`, then `--limit
 </step>
 
 <step name="report" priority="last">
-Present three groups: confident yes (above the band), confident no (below), unsure (inside). Give counts and three examples from each edge. Suggest `/jev-tune` is not needed for a noul until there is labelled data; the band is the threshold.
+Present three groups: confident yes (above the band), confident no (below), unsure (inside). Give counts and three examples from each edge. Suggest `/claude-x-jev tune` is not needed for a noul until there is labelled data; the band is the threshold.
 </step>
 
 </steps>

@@ -10,7 +10,7 @@ Debrief the chat that just ran, so the next one does not repeat its mistakes or 
 ## Which chat
 
 - Finishing: this chat.
-- From a handoff note: the old chat. Read its transcript (the Old transcript path in the note) with grep and targeted reads, not whole. You are usually a subagent here; keep the report short.
+- From a handoff note or a Learn run: the old chat. Its transcript (the Old transcript path in the note) is a `.jsonl` whose lines run to thousands of tokens each, so the Read tool fails on it even with a small `limit`. Use Bash: `grep -n "phrase" <file> | cut -c1-300`, or a node one-liner printing each line's type and first 300 characters of text. You are usually a subagent here; keep the report short.
 
 ## The four questions
 
@@ -45,7 +45,7 @@ Push a vague lesson until it is concrete, or drop it. Zero lessons is fine; do n
 2. **Vault**: append the whole AAR (date, chat, four answers, lessons) to `~/Documents/vault/wiki/aar-<project>.md`. Follow `~/Documents/vault/README.md`: if the page is new, add `- [[aar-<project>]] ...` to `wiki/index.md`; append a dated line to `wiki/log.md` either way. Link memory files by `[[name]]`.
 3. **Skill or rule changes are never applied.** If the next chat will repeat the mistake unless something it loads changes, write a fix plan: exact target file and exact text to add or replace. A rule needs proof: the lesson came up in two or more chats (name them) or Kenneth said it; a one-off stays a note. File it with `mcp__switchboard__todo_add` for Kenneth to approve. Kit rules, skills, agents and mods live in `claude-mods` (`kit/rules.md`, `kit/skills/<name>/SKILL.md`, `kit/agents/<role>.md`), never the copies in `~/.claude` or `switchboard/extension/kit`.
 
-Before you edit or archive any memory note, `MEMORY.md`, or a kit, rules or agent file, save an undo point: `node ~/.claude/skills/aar/scripts/snapshot.mjs save "aar <chat name>" <the files>`. The hub History lists it with an Undo button; `snapshot.mjs list` and `restore <id>` do the same by hand.
+Before you edit or archive any memory note, `MEMORY.md`, or a kit, rules or agent file, save an undo point: `node ~/.claude/skills/aar/scripts/snapshot.mjs save "aar <chat name>" --reason "<one line: what changes and why>" <the files>`. The hub History lists it with an Undo button; `snapshot.mjs list` and `restore <id>` do the same by hand.
 
 Then run `node ~/.claude/skills/aar/scripts/memory-health.mjs` (from this skill's `scripts/`) and if it lists anything, run the `memory-fix` skill instead of fixing by hand; clear the list before the standup. An `outdated` line is a note naming a file that moved or went: put the new path in, or correct the note against the code.
 

@@ -14,6 +14,15 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 // Setup copies guard-mods.json beside this file; absent, the hook runs on the fallback list alone.
 export const GUARD_MODS = (() => { try { return JSON.parse(readFileSync(join(HERE, 'guard-mods.json'), 'utf8')) } catch { return [] } })()
 
+/** The files an installed guard holds: [copy name, repo path, type-stripped]. The one list refreshCopy and kit.mjs read. */
+export const guardCopyFiles = mods => [
+  ['codex-hooks.mjs', 'kit/codex-hooks.mjs', false],
+  ['guard-mods.json', 'kit/guard-mods.json', false],
+  ...mods.map(m => [`${m}/hooks/register.mjs`, `${m}/hooks/register.ts`, true]),
+  // A mod's vendored detector, beside its register.mjs. A mod without one has no such file, and both readers skip it.
+  ...mods.map(m => [`${m}/hooks/vendor/avoid-ai-writing/patterns.js`, `${m}/hooks/vendor/avoid-ai-writing/patterns.js`, false]),
+]
+
 /** Copies any repo file newer than its copy in `here`, mods type-stripped; the number copied. Needs Node 22.13+, else 0. */
 export function refreshCopy(here, root) {
   const strip = nodeModule.stripTypeScriptTypes
@@ -22,7 +31,7 @@ export function refreshCopy(here, root) {
   // read the repo's list, so an install missing guard-mods.json still gets every mod this run
   let mods = GUARD_MODS
   try { mods = JSON.parse(readFileSync(join(root, 'kit/guard-mods.json'), 'utf8')) } catch { /* keep the local list */ }
-  for (const [to, from, ts] of [['codex-hooks.mjs', 'kit/codex-hooks.mjs', false], ['guard-mods.json', 'kit/guard-mods.json', false], ...mods.map(m => [`${m}/hooks/register.mjs`, `${m}/hooks/register.ts`, true])]) {
+  for (const [to, from, ts] of guardCopyFiles(mods)) {
     try {
       const src = join(root, from), dest = join(here, to)
       if (statSync(src).mtimeMs <= (statSync(dest, { throwIfNoEntry: false })?.mtimeMs ?? 0)) continue
@@ -36,7 +45,8 @@ export function refreshCopy(here, root) {
 }
 
 // An installed copy follows the repo it came from, so mod edits reach Codex without rerunning setup.
-try { refreshCopy(HERE, JSON.parse(readFileSync(join(HERE, 'source.json'), 'utf8')).root) } catch { /* run from the repo, or the repo is gone */ }
+// Only when run as the hook: kit.mjs and the tests import this file and must not refresh.
+try { if (pathToFileURL(realpathSync(process.argv[1] ?? '')).href === import.meta.url) refreshCopy(HERE, JSON.parse(readFileSync(join(HERE, 'source.json'), 'utf8')).root) } catch { /* run from the repo, or the repo is gone, or imported */ }
 
 const modUrl = name => {
   const copy = join(HERE, name, 'hooks/register.mjs')

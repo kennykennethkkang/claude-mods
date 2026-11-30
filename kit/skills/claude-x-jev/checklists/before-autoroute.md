@@ -4,7 +4,7 @@ Run before any sure label triggers an action with no human look, and before a ga
 
 ## Evidence
 - [ ] A shadow batch of at least 50 items ran where the labels were checked by a person or by Claude reading each one
-- [ ] `/jev-tune` ran on that batch and the preset carries the tuned threshold with its date and truth size
+- [ ] `/claude-x-jev tune` ran on that batch and the preset carries the tuned threshold with its date and truth size
 - [ ] Agreement above the threshold was at least the precision the user named for this label's consequences
 - [ ] Agreement below the threshold was clearly worse than above it, so the confidence number is doing its job
 

@@ -25,11 +25,7 @@ files, without needing to build or render the application.
 
 ## Why This Exists
 
-The `design-md` skill works from rendered HTML. But often you have a codebase
-and want to understand its design system before you can even run the app —
-maybe dependencies are missing, the build is broken, or you just want a quick
-audit. This skill reads the source files themselves: stylesheets, component
-files, theme configs, and Tailwind setups. It's faster and works anywhere.
+Unlike a rendered-HTML capture (see extract-static-html), this skill reads the source files themselves: stylesheets, component files, theme configs, and Tailwind setups. It works before the app can be built or rendered.
 
 ## When to Use
 
@@ -274,10 +270,7 @@ Assemble everything into the standard DESIGN.md format. Place it at
 `.stitch/DESIGN.md` in the project directory (create the `.stitch/` directory
 if it doesn't exist).
 
-> [!IMPORTANT]
-> You **MUST** include the YAML frontmatter at the top of the file with `name` and `colors` mapping, exactly as shown in the example at [examples/DESIGN.md](examples/DESIGN.md). This structured data is required for other skills to parse the design system.
->
-> Failure to include this YAML block with at least the core color tokens is a failure to use this skill correctly.
+Start the file with the YAML frontmatter (name, colors) shown in examples/DESIGN.md.
 
 Use the format from the example at [examples/DESIGN.md](examples/DESIGN.md) as your template. The file must start with the YAML block, followed by the markdown sections:
 
@@ -322,11 +315,8 @@ Use the format from the example at [examples/DESIGN.md](examples/DESIGN.md) as y
 
 ### Phase 4: Integration (Optional)
 
-If the user wants to push the design system into Stitch:
-
-1. Hand off to the `manage-design-system` skill for the MCP create/update calls
-2. The DESIGN.md you wrote is the input — the manage-design-system skill handles
-   the Stitch API integration
+If the user wants to push the design system into Stitch, this step needs Google's Stitch skills and the Stitch MCP server, which this kit does not install. Skip it
+unless both are present. The extraction itself needs no Stitch.
 
 If the user just wants the document, you're done after Phase 3.
 

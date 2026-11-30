@@ -7,7 +7,7 @@ As an operator about to let a sure label trigger an action, I want to know what 
 </user-story>
 
 <when-to-use>
-- After the first `/jev-route` where Claude or a person labelled the unsure slice
+- After the first `/claude-x-jev route` where Claude or a person labelled the unsure slice
 - After rewriting any criteria (the confidence distribution moves)
 - Before flipping any label from draft-first to automatic
 </when-to-use>
@@ -24,7 +24,7 @@ As an operator about to let a sure label trigger an action, I want to know what 
 <steps>
 
 <step name="gather_truth" priority="first">
-Two files with matching `_id`s: the results of an `ask` or `route` run, and a truth file with the right label per item under the same question key. Best truth: a person's decisions. Second best: Claude's labels from `/jev-route` on the unsure slice plus a sample of the sure slice, stated as such. Truth on only the sure items makes coverage look free; include unsure ones.
+Two files with matching `_id`s: the results of an `ask` or `route` run, and a truth file with the right label per item under the same question key. Best truth: a person's decisions. Second best: Claude's labels from `/claude-x-jev route` on the unsure slice plus a sample of the sure slice, stated as such. Truth on only the sure items makes coverage look free; include unsure ones.
 
 <if condition="fewer than 40 truth rows">
 Say the sweep will be noisy and the recommendation provisional. Proceed, but do not write the threshold into the preset yet.

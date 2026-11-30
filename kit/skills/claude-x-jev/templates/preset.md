@@ -73,7 +73,7 @@ Plain sentence. Name the state fields in backticks. Say the cue that separates t
 Every label description names something observable in the text. No adjectives, no "etc.". Include a catch-all or set `"exhaustive": true` on the question.
 
 ### thresholds
-The bar for `_sure`. Start at 0.7 and the 0.2 to 0.8 band; replace with `/jev-tune` output once there is labelled data. A threshold of 0 removes that question from the sure test.
+The bar for `_sure`. Start at 0.7 and the 0.2 to 0.8 band; replace with `/claude-x-jev tune` output once there is labelled data. A threshold of 0 removes that question from the sure test.
 
 ### rules
 Write one for every pair of answers that can contradict. Jev never reconciles its own answers. Conditions: `"q": "value"`, `{"gte": n}`, `{"lte": n}`, `{"equals": v}`. A rule-set answer is marked `_by_rule` and skips the confidence test.

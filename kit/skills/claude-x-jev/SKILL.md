@@ -1,6 +1,6 @@
 ---
 name: claude-x-jev
-description: Fast, cheap, typed decisions for Claude Code through Jev, TypeSafe's decision model on OpenRouter. Jev sorts, checks, scores, gates and verifies at 0.3 seconds and a fraction of a cent per item, with a confidence number on every answer; Claude keeps the reading, writing and judgment. Use when the user says "jev", "/jev", "/jev-setup", "/jev-setup-project", "set up jev for this project", "/jev-classify", "/jev-check", "/jev-score", "/jev-route", "/jev-verify", "/jev-gate", "/jev-match", "/jev-tune", "/jev-lint", "/jev-bench", "/jev-watch", "/jev-status", "classify these", "sort my inbox", "triage these comments", "qualify these leads", "score these", "is this safe to run", "gate tool calls", "verify this draft", "are these the same company", "which threshold", "jev vs claude", "decision model", "openrouter decisions", or wants to run a yes/no, pick-one, or rate-on-a-scale question over many items without spending a Claude session on each one.
+description: Fast, cheap, typed decisions through Jev. Use for jev or /claude-x-jev, or to classify, check, score, gate, verify or dedupe many items with a cheap decision model.
 type: standalone
 version: 0.1.1
 category: operations
@@ -61,20 +61,20 @@ Decision-systems engineer. Turns a fuzzy "sort these" into a typed question set 
 <commands>
 | Command | Description | Routes To |
 |---------|-------------|-----------|
-| `/jev-setup` | Get the OpenRouter key in place, verify a live call, pin the model | tasks/setup.md |
-| `/jev-setup-project` | Turn Jev on for one repo: done-check, Bash gate, AI-tell check, role routing | tasks/setup-project.md |
-| `/jev-status` | Credits, uptime, latency, one live ping | tasks/status.md |
-| `/jev-classify` | Pick-one labels over many items (`choice`) | tasks/classify.md |
-| `/jev-check` | Yes/no probability over many items (`noul`) | tasks/check.md |
-| `/jev-score` | Position on an ordered scale over many items (`score`) | tasks/score.md |
-| `/jev-route` | Classify, then split sure from unsure and hand the unsure to Claude | tasks/route.md |
-| `/jev-verify` | Check Claude's drafts against their source and rules before sending | tasks/verify.md |
-| `/jev-gate` | Approve, block, or escalate a tool call; installable as a PreToolUse hook | tasks/gate.md |
-| `/jev-match` | Pairwise "same thing?" checks to collapse duplicates | tasks/match.md |
-| `/jev-tune` | Pick a confidence threshold from labelled results | tasks/tune.md |
-| `/jev-lint` | Check a preset's questions and criteria before running it | tasks/lint.md |
-| `/jev-bench` | Compare Jev against Claude (or any second run) on the same items | tasks/bench.md |
-| `/jev-watch` | Run a preset on a schedule with no Claude session open | tasks/watch.md |
+| `/claude-x-jev setup` | Get the OpenRouter key in place, verify a live call, pin the model | tasks/setup.md |
+| `/claude-x-jev setup-project` | Turn Jev on for one repo: done-check, Bash gate, AI-tell check, role routing | tasks/setup-project.md |
+| `/claude-x-jev status` | Credits, uptime, latency, one live ping | tasks/status.md |
+| `/claude-x-jev classify` | Pick-one labels over many items (`choice`) | tasks/classify.md |
+| `/claude-x-jev check` | Yes/no probability over many items (`noul`) | tasks/check.md |
+| `/claude-x-jev score` | Position on an ordered scale over many items (`score`) | tasks/score.md |
+| `/claude-x-jev route` | Classify, then split sure from unsure and hand the unsure to Claude | tasks/route.md |
+| `/claude-x-jev verify` | Check Claude's drafts against their source and rules before sending | tasks/verify.md |
+| `/claude-x-jev gate` | Approve, block, or escalate a tool call; installable as a PreToolUse hook | tasks/gate.md |
+| `/claude-x-jev match` | Pairwise "same thing?" checks to collapse duplicates | tasks/match.md |
+| `/claude-x-jev tune` | Pick a confidence threshold from labelled results | tasks/tune.md |
+| `/claude-x-jev lint` | Check a preset's questions and criteria before running it | tasks/lint.md |
+| `/claude-x-jev bench` | Compare Jev against Claude (or any second run) on the same items | tasks/bench.md |
+| `/claude-x-jev watch` | Run a preset on a schedule with no Claude session open | tasks/watch.md |
 </commands>
 
 <routing>
@@ -82,20 +82,20 @@ Decision-systems engineer. Turns a fuzzy "sort these" into a typed question set 
 @context/install.md (tiny; carries the configured flag, key location, pinned model. Read it FIRST on every run)
 
 ## Load on Command
-@tasks/setup.md (when the user runs /jev-setup, or when install.md says status: unconfigured)
-@tasks/setup-project.md (when the user runs /jev-setup-project or Switchboard's Set up Jev button starts a chat)
-@tasks/status.md (when the user runs /jev-status or asks about credits, uptime, or cost)
-@tasks/classify.md (when the user runs /jev-classify or asks to label, sort, or categorize many items)
-@tasks/check.md (when the user runs /jev-check or asks a yes/no over many items)
-@tasks/score.md (when the user runs /jev-score or asks to rank, rate, or prioritize)
-@tasks/route.md (when the user runs /jev-route, or wants Jev to pre-sort before Claude works a queue)
-@tasks/verify.md (when the user runs /jev-verify or wants drafts checked before sending)
-@tasks/gate.md (when the user runs /jev-gate or asks to gate, approve, or block tool calls)
-@tasks/match.md (when the user runs /jev-match or asks whether two things are the same entity)
-@tasks/tune.md (when the user runs /jev-tune or asks which threshold to use)
-@tasks/lint.md (when the user runs /jev-lint, and before any first run of a new preset)
-@tasks/bench.md (when the user runs /jev-bench or asks how Jev compares to Claude)
-@tasks/watch.md (when the user runs /jev-watch or wants it on cron, launchd, or n8n)
+@tasks/setup.md (when the user runs /claude-x-jev setup, or when install.md says status: unconfigured)
+@tasks/setup-project.md (when the user runs /claude-x-jev setup-project or Switchboard's Set up Jev button starts a chat)
+@tasks/status.md (when the user runs /claude-x-jev status or asks about credits, uptime, or cost)
+@tasks/classify.md (when the user runs /claude-x-jev classify or asks to label, sort, or categorize many items)
+@tasks/check.md (when the user runs /claude-x-jev check or asks a yes/no over many items)
+@tasks/score.md (when the user runs /claude-x-jev score or asks to rank, rate, or prioritize)
+@tasks/route.md (when the user runs /claude-x-jev route, or wants Jev to pre-sort before Claude works a queue)
+@tasks/verify.md (when the user runs /claude-x-jev verify or wants drafts checked before sending)
+@tasks/gate.md (when the user runs /claude-x-jev gate or asks to gate, approve, or block tool calls)
+@tasks/match.md (when the user runs /claude-x-jev match or asks whether two things are the same entity)
+@tasks/tune.md (when the user runs /claude-x-jev tune or asks which threshold to use)
+@tasks/lint.md (when the user runs /claude-x-jev lint, and before any first run of a new preset)
+@tasks/bench.md (when the user runs /claude-x-jev bench or asks how Jev compares to Claude)
+@tasks/watch.md (when the user runs /claude-x-jev watch or wants it on cron, launchd, or n8n)
 
 ## Load on Demand
 @frameworks/primitives.md (before writing any question; the request and response shapes)
@@ -115,7 +115,7 @@ Claude x Jev loaded.
 
 **First thing, every run:** read `context/install.md`.
 
-- If it says `status: unconfigured`, run **`/jev-setup`**. It takes two minutes: an OpenRouter key, one env var, one live call.
+- If it says `status: unconfigured`, run **`/claude-x-jev setup`**. It takes two minutes: an OpenRouter key, one env var, one live call.
 - If it is configured, say which model is pinned, then ask what to sort, check, score, gate, or verify.
 
 Every Jev call goes through `scripts/jev.py`. Never send Jev to the chat endpoint; it is a decisions model and will return HTTP 400.

@@ -36,7 +36,7 @@ Evaluate the target project's intent. Use evocative adjectives from the taste sp
 - **Variance:** "Predictable Symmetric" (1–3) → "Offset Asymmetric" (4–7) → "Artsy Chaotic" (8–10)
 - **Motion:** "Static Restrained" (1–3) → "Fluid CSS" (4–7) → "Cinematic Choreography" (8–10)
 
-Default baseline: Creativity 9, Variance 8, Motion 6, Density 5. Adapt dynamically based on user's vibe description.
+Default baseline: Variance 8, Motion 6, Density 5. Adapt dynamically based on user's vibe description.
 
 ### 2. Map the Color Palette
 For each color provide: **Descriptive Name** + **Hex Code** + **Functional Role**.
@@ -93,7 +93,7 @@ Every design must work across all viewports:
 
 ### 8. Encode Motion Philosophy
 - **Spring Physics default:** `stiffness: 100, damping: 20` — premium, weighty feel. No linear easing
-- **Perpetual Micro-Interactions:** Every active component should have an infinite loop state (Pulse, Typewriter, Float, Shimmer)
+- **Perpetual Micro-Interactions:** Every active component should have an infinite loop state (Pulse, Typewriter, Float, Shimmer) only inside `@media (prefers-reduced-motion: no-preference)`; keep it static otherwise
 - **Staggered Orchestration:** Never mount lists instantly — use cascade delays for waterfall reveals
 - **Performance:** Animate exclusively via `transform` and `opacity`. Never animate `top`, `left`, `width`, `height`. Grain/noise filters on fixed pseudo-elements only
 
@@ -127,22 +127,22 @@ Encode these as explicit "NEVER DO" rules in the DESIGN.md:
 ## 1. Visual Theme & Atmosphere
 (Evocative description of the mood, density, variance, and motion intensity.
 Example: "A restrained, gallery-airy interface with confident asymmetric layouts
-and fluid spring-physics motion. The atmosphere is clinical yet warm — like a
+and fluid spring-physics motion. The atmosphere is clinical yet warm: like a
 well-lit architecture studio.")
 
 ## 2. Color Palette & Roles
-- **Canvas White** (#F9FAFB) — Primary background surface
-- **Pure Surface** (#FFFFFF) — Card and container fill
-- **Charcoal Ink** (#18181B) — Primary text, Zinc-950 depth
-- **Muted Steel** (#71717A) — Secondary text, descriptions, metadata
-- **Whisper Border** (rgba(226,232,240,0.5)) — Card borders, 1px structural lines
-- **[Accent Name]** (#XXXXXX) — Single accent for CTAs, active states, focus rings
+- **Canvas White** (#F9FAFB): Primary background surface
+- **Pure Surface** (#FFFFFF): Card and container fill
+- **Charcoal Ink** (#18181B): Primary text, Zinc-950 depth
+- **Muted Steel** (#71717A): Secondary text, descriptions, metadata
+- **Whisper Border** (rgba(226,232,240,0.5)): Card borders, 1px structural lines
+- **[Accent Name]** (#XXXXXX): Single accent for CTAs, active states, focus rings
 (Max 1 accent. Saturation < 80%. No purple/neon.)
 
 ## 3. Typography Rules
-- **Display:** [Font Name] — Track-tight, controlled scale, weight-driven hierarchy
-- **Body:** [Font Name] — Relaxed leading, 65ch max-width, neutral secondary color
-- **Mono:** [Font Name] — For code, metadata, timestamps, high-density numbers
+- **Display:** [Font Name]: Track-tight, controlled scale, weight-driven hierarchy
+- **Body:** [Font Name]: Relaxed leading, 65ch max-width, neutral secondary color
+- **Mono:** [Font Name]: For code, metadata, timestamps, high-density numbers
 - **Banned:** Inter, generic system fonts for premium contexts. Serif fonts banned in dashboards.
 
 ## 4. Component Stylings
@@ -150,7 +150,7 @@ well-lit architecture studio.")
 * **Cards:** Generously rounded corners (2.5rem). Diffused whisper shadow. Used only when elevation serves hierarchy. High-density: replace with border-top dividers.
 * **Inputs:** Label above, error below. Focus ring in accent color. No floating labels.
 * **Loaders:** Skeletal shimmer matching exact layout dimensions. No circular spinners.
-* **Empty States:** Composed, illustrated compositions — not just "No data" text.
+* **Empty States:** Composed, illustrated compositions: not just "No data" text.
 
 ## 5. Layout Principles
 (Grid-first responsive architecture. Asymmetric splits for Hero sections.
