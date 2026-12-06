@@ -9,12 +9,27 @@ import { ensureOpenTasks, handoffNote, summaryOf } from '../hooks/handoff-note.t
 import { discover, homeOf, norm, targetsOf } from '../hooks/hub.ts'
 import { carryGoal, gateShell, indefiniteAsk, indefiniteDenial, indefiniteOn, indefiniteStop } from '../hooks/indefinite.ts'
 import { heldNow, holdDenial, holdLine, holdTick, hubHold, noteActive, overLimit, untilText } from '../hooks/limits.ts'
-import { agentFileModel, cleanReport, debugBrief, escalationNote, learnRun, memoryDir, pickModel, spawnModel, type Learned, type Run } from '../hooks/model.ts'
+import { additive, agentFileModel, cleanReport, debugBrief, escalationNote, learnRun, memoryDir, pickModel, spawnModel, type Learned, type Run } from '../hooks/model.ts'
 import { redact } from '../hooks/redact.ts'
 import { liveShells, noteShell, shellsDone } from '../hooks/shells.ts'
 import { codexDenial } from '../hooks/codex-first.ts'
 import { register, timerWork } from '../hooks/register.ts'
 import { st } from '../hooks/state.ts'
+import { readSmart, smartPick as smartModelPick } from '../hooks/smart.ts'
+
+test('model picks read smart settings at use time', async () => {
+  const files = new Map([
+    ['/u/.claude/switchboard/smart-learned.json', JSON.stringify({ stats: { model: { fix: { sonnet: { n: 4, useful: 4 } } } } })],
+    ['/u/.claude/switchboard/smart-settings.json', JSON.stringify({ minN: 4, margin: 0, kinds: { model: { mode: 'learn' } } })],
+  ])
+  const $ = { env: { get: async () => '/u' }, fs: { read: async (file: string) => { const data = files.get(file); if (!data) throw new Error('missing'); return data } } } as unknown as EngineInterface
+  const learned = await readSmart($)
+  expect(smartModelPick('model', 'fix', 'haiku', 'rule', ['haiku', 'sonnet'], learned).pick).toBe('sonnet')
+  learned.settings!.kinds!.model!.mode = 'fixed'
+  expect(smartModelPick('model', 'fix', 'haiku', 'rule', ['haiku', 'sonnet'], learned).pick).toBe('haiku')
+  learned.settings!.kinds!.model!.mode = 'off'
+  expect(smartModelPick('model', 'fix', 'haiku', 'rule', ['haiku', 'sonnet'], learned).pick).toBe('haiku')
+})
 
 test('routes eligible engineer and qa starts to Codex once per brief', () => {
   const seen = new Set<string>(), windows = [
@@ -2148,4 +2163,19 @@ test('hub_recall outlasts a slow window, falls back to any window, and says when
   sleep = async () => ({ value: { exitCode: 0, stdout: '', stderr: '' } })
   expect(await call('hub_recall', { query: 'routing' })).toContain('did not answer in time')
   expect(await call('hub_ask', { question: 'who is on what?' })).toContain('did not answer in time')
+})
+
+test('designer runs that only append to a shared file are not redesign rounds', () => {
+  const P = '/repo', SB = '/repo/web/components/switchboard/switchboard.tsx'
+  const runs: Run[] = []
+  let learned: Learned[] = []
+  for (const look of ['a', 'b', 'c']) {
+    const r = { role: 'designer', brief: 'build a look', model: 'claude-sonnet-5-5', files: [`/repo/web/looks/${look}.css`, SB], appended: [SB], clean: false }
+    const o = learnRun(runs, learned, r, P, 1)
+    runs.push({ ...r, round: o.round }); learned = o.learned
+  }
+  expect(runs.map(r => r.round)).toEqual([1, 1, 1])
+  expect(learned).toEqual([])
+  expect(additive({ old_string: 'import a\n', new_string: 'import a\nimport b\n' })).toBe(true)
+  expect(additive({ old_string: 'x', new_string: 'y' })).toBe(false)
 })

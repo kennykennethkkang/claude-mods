@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { answersOf, fit, lineSegs, told, todoOf, width } from '../hooks/register.tsx'
-import { bare, classify, modeFiles, questionBucket, questionPick, rate, sha256Hex, smartPick, tail } from '../hooks/smart.ts'
+import { bare, classify, cleanSettings, modeFiles, questionBucket, questionPick, rate, sha256Hex, smartPick, tail, tuneOf } from '../hooks/smart.ts'
 
 const BAND = {
   plugin: 'smart-select',
@@ -41,6 +41,18 @@ test('the learned table moves a pick only with 5 rows and a 0.15 better rate', (
   expect(rate(undefined)).toBe(0.5)
   // another task's stats do not count
   expect(smartPick('ponytail', 'ui', 'lite', 'r', opts, stats({ full: { n: 10, useful: 10 } })).pick).toBe('lite')
+})
+
+test('smart settings clean values and control the learned threshold', () => {
+  const settings = cleanSettings({ minN: 4, margin: 0.1, kinds: { ponytail: { mode: 'learn', rules: { fix: 'lite', bad: 'bad' } }, question: { mode: 'off' } } })
+  expect(tuneOf(settings, 'ponytail')).toEqual({ mode: 'learn', rules: { fix: 'lite' }, minN: 4, margin: 0.1 })
+  expect(tuneOf(settings, 'question').mode).toBe('off')
+  const learned = { stats: { ponytail: { fix: { lite: { n: 4, useful: 4 } } } } }
+  expect(smartPick('ponytail', 'fix', 'full', 'rule', ['full', 'lite'], learned, tuneOf(settings, 'ponytail')).pick).toBe('lite')
+  const fixed = { ...learned, settings: cleanSettings({ kinds: { ponytail: { mode: 'fixed' } } }) }
+  expect(smartPick('ponytail', 'fix', 'full', 'rule', ['full', 'lite'], fixed).pick).toBe('full')
+  const off = { ...learned, settings: cleanSettings({ kinds: { ponytail: { mode: 'off' } } }) }
+  expect(smartPick('ponytail', 'fix', 'full', 'rule', ['full', 'lite'], off).pick).toBe('full')
 })
 
 test('a question pick is the Recommended option, else the first', () => {
@@ -125,6 +137,23 @@ test('learned stats change the pick and say why', async ($, on) => {
   expect(rows(r)[0]).toMatchObject({ pick: 'lite', why: 'learned: lite kept 100% of 8' })
 })
 
+test('ponytail off leaves the level, context and ledger alone', async ($, on) => {
+  const r = rig(on as never, { '/u/.claude/switchboard/smart-settings.json': JSON.stringify({ kinds: { ponytail: { mode: 'off' } } }) })
+  await $.prompt.submit({ text: 'fix the crash when saving a draft' })
+  expect(r.files.has('/u/.claude/.ponytail-active')).toBe(false)
+  expect(r.contexts[0]).toBeUndefined()
+  expect(rows(r)).toEqual([])
+})
+
+test('fixed ponytail uses the task rule without learned movement', async ($, on) => {
+  const learned = { stats: { ponytail: { fix: { full: { n: 20, useful: 0 }, lite: { n: 20, useful: 20 } } } } }
+  const settings = { kinds: { ponytail: { mode: 'fixed', rules: { fix: 'ultra' } } } }
+  const r = rig(on as never, { '/u/.claude/switchboard/smart-learned.json': JSON.stringify(learned), '/u/.claude/switchboard/smart-settings.json': JSON.stringify(settings) })
+  await $.prompt.submit({ text: 'fix the crash when saving a draft' })
+  expect(r.files.get('/u/.claude/.ponytail-active')).toBe('ultra')
+  expect(rows(r)[0]).toMatchObject({ pick: 'ultra', why: 'your rule for fix' })
+})
+
 test('a question logs a pick, then the chosen answer', async ($, on) => {
   const r = rig(on as never)
   ;(on as never as (ev: string, fn: () => unknown) => void)('tool.call', () => ({ result: { answers: { 'Which side?': 'Left' } } }))
@@ -134,6 +163,23 @@ test('a question logs a pick, then the chosen answer', async ($, on) => {
     expect.objectContaining({ t: 'pick', kind: 'question', task: 'scope', pick: 'Right', why: 'marked (Recommended) in the question', options: ['Left', 'Right'], key: 'question:1000' }),
     expect.objectContaining({ t: 'final', kind: 'question', key: 'question:1000', final: 'Left' }),
   ])
+})
+
+test('question off writes no rows', async ($, on) => {
+  ;(on as never as (ev: string, fn: () => unknown) => void)('tool.call', () => ({ result: { answers: { 'Which side?': 'Right' } } }))
+  const off = rig(on as never, { '/u/.claude/switchboard/smart-settings.json': JSON.stringify({ kinds: { question: { mode: 'off' } } }) })
+  const q = [{ question: 'Which side?', header: 'Side', options: [{ label: 'Left' }, { label: 'Right (Recommended)' }] }]
+  await $.tool.call({ tool: 'AskUserQuestion', questions: q } as never)
+  expect(rows(off)).toEqual([])
+})
+
+test('fixed question picks keep the Recommended option despite learned rows', async ($, on) => {
+  ;(on as never as (ev: string, fn: () => unknown) => void)('tool.call', () => ({ result: { answers: { 'Which side?': 'Right' } } }))
+  const q = [{ question: 'Which side?', header: 'Side', options: [{ label: 'Left' }, { label: 'Right (Recommended)' }] }]
+  const learned = { stats: { question: { scope: { Left: { n: 20, useful: 20 }, Right: { n: 20, useful: 0 } } } } }
+  const fixed = rig(on as never, { '/u/.claude/switchboard/smart-settings.json': JSON.stringify({ kinds: { question: { mode: 'fixed' } } }), '/u/.claude/switchboard/smart-learned.json': JSON.stringify(learned) })
+  await $.tool.call({ tool: 'AskUserQuestion', questions: q } as never)
+  expect(rows(fixed)[0]).toMatchObject({ pick: 'Right', why: 'marked (Recommended) in the question' })
 })
 
 test('the ask tool reports through its text', async ($, on) => {
