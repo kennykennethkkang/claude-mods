@@ -26,6 +26,7 @@ import csv
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -33,6 +34,11 @@ import urllib.error
 import urllib.request
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# IPv4 first: where IPv6 resolves but does not route (phone hotspot, 2026-12-07), urllib waited the
+# full timeout on each IPv6 address, so every Decisions call took 120 s instead of 0.3 s
+_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda *a, **k: sorted(_gai(*a, **k), key=lambda i: i[0] != socket.AF_INET)
 
 API_URL = "https://openrouter.ai/api/alpha/decisions"
 CREDITS_URL = "https://openrouter.ai/api/v1/credits"
