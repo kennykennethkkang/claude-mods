@@ -99,6 +99,29 @@ test('drive variables, colon flags, format switches, Clear-Disk and Git Bash roo
     expect(hardDeny(c, { home: 'C:\\Users\\me' }) ?? 'ok').toBe('ok')
 })
 
+test('git discards are refused in a main checkout, allowed in worktrees and scratch', () => {
+  const main = { ...W, cwd: '/Users/me/Documents/GitHub/app' }
+  for (const c of [
+    'git reset --hard', 'git reset --hard HEAD~1', 'git checkout -- .', 'git checkout .', 'git clean -fd', 'git clean -xdf', 'git clean --force',
+    'git restore .', 'git restore -- .', 'git restore --staged --worktree .', 'git -C /Users/me/Documents/GitHub/app reset --hard',
+    'cd /tmp/x && cd /Users/me/Documents/GitHub/app && git reset --hard', '"git" reset --hard',
+  ]) expect(hardDeny(c, main) ?? `allowed: ${c}`).toMatch(/main checkout/)
+  for (const c of [
+    'git reset --soft HEAD~1', 'git checkout main', 'git checkout -- src/a.ts', 'git clean -n', 'git clean -fn', 'git restore src/a.ts',
+    'git restore --staged .', 'git status', 'git -C /tmp/copy reset --hard', 'cd /private/var/folders/x/T/y && git checkout .',
+    'cd $TMPDIR/wt && git clean -fd', 'cd "$d" && git reset --hard', 'git -C ~/Documents/GitHub/app/.claude/worktrees/w-1 reset --hard',
+    'echo "see git reset --hard" >> notes.md', 'grep -rn "git checkout ." .', 'gh pr create --body "never git clean -fd"', 'git commit -m "no git reset --hard"',
+    '(cd /tmp/x && git reset --hard)', 'cd /tmp/x && cd - && git reset --hard',
+  ]) expect(hardDeny(c, main) ?? 'ok').toBe('ok')
+  for (const c of ['(cd /tmp/x && git status); git reset --hard', 'env GIT_X=1 git reset --hard', 'FOO=1 git clean -f', '/usr/bin/git reset --hard',
+    'bash -c "git reset --hard"', 'timeout 5 git clean -fd', 'nice -n 10 git checkout .', '{ git reset --hard; }'])
+    expect(hardDeny(c, main) ?? `allowed: ${c}`).toMatch(/main checkout/)
+  for (const cwd of ['/Users/me/Documents/GitHub/app/.claude/worktrees/w-1', '/tmp/x', '/var/folders/ab/T/tmp.1'])
+    expect(hardDeny('git reset --hard && git clean -fd', { ...W, cwd }) ?? 'ok').toBe('ok')
+  // Unknown folder: the hook judges again once it has the session's cwd.
+  expect(hardDeny('git reset --hard')).toBeUndefined()
+})
+
 test('diskpart is refused', () => {
   expect(hardDeny('diskpart') ?? 'allowed').toMatch(/disk/)
 })
