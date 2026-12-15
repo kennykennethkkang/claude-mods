@@ -5,7 +5,7 @@
 //   node kit/setup.mjs --export    write manifest.json, skills, presets and role subagents from this machine
 //   node kit/setup.mjs --rules-only        only install kit/rules.md and kit/rules/*.md as ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md (and ~/.claude/rules)
 //   node kit/setup.mjs --agents-only       only install kit/agents/*.md into ~/.claude/agents, and as Codex roles with ecc-agents
-//   node kit/setup.mjs --codex-hooks-only  only copy kit/codex-hooks.mjs to ~/.codex/switchboard-guard and add it to ~/.codex/hooks.json (PreToolUse guards, PostToolUse record, Stop hold)
+//   node kit/setup.mjs --codex-hooks-only  only copy kit/codex-hooks.mjs to ~/.codex/switchboard-guard and add it to ~/.codex/hooks.json (UserPromptSubmit pick, PreToolUse guards, PostToolUse record, Stop hold)
 //   node kit/setup.mjs --permissions-only  only set bypass mode and the deny list in ~/.claude/settings.json
 //   node kit/setup.mjs --rc-only           only install the Remote Control login item (macOS LaunchAgent, Windows Startup)
 // macOS, Linux and Windows, Node 20 or later. Keys and sign-ins never travel in the kit.
@@ -241,7 +241,7 @@ function installCodexAgents(names) {
   console.log(`> wrote ${n} Codex roles into ${dir}`)
 }
 
-/** codex-hooks.mjs on Codex's PreToolUse, PostToolUse and Stop, beside the hooks Switchboard wrote there. */
+/** codex-hooks.mjs on Codex's UserPromptSubmit, PreToolUse, PostToolUse and Stop, beside the hooks Switchboard wrote there. */
 function installCodexHooks() {
   if (!existsSync(CODEX)) { console.log(`> skip Codex hooks: ${CODEX} not installed`); return }
   const path = join(CODEX, 'hooks.json')

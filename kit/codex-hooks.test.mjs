@@ -3,11 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GUARD_MODS, guardCopyFiles, claimGuard, fallbackDeny, refreshCopy, preToolUse, paidGuard, tabsHold, post, stop, rolloutRows } from './codex-hooks.mjs'
+import { GUARD_MODS, guardCopyFiles, claimGuard, fallbackDeny, refreshCopy, preToolUse, paidGuard, tabsHold, waitHold, post, stop, rolloutRows } from './codex-hooks.mjs'
 import { codexGuardFiles, codexRoleNames, mergeCodexHooks } from './kit.mjs'
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -174,8 +175,9 @@ test('mergeCodexHooks keeps other handlers that share a group with the old entry
 
 test('mergeCodexHooks adds one entry per event, keeps the others, and is idempotent', () => {
   const sb = { hooks: [{ type: 'command', command: 'node hook.js', timeout: 2 }] }
-  const base = { hooks: { PreToolUse: [sb], Stop: [sb], SessionStart: [sb] } }
+  const base = { hooks: { UserPromptSubmit: [sb], PreToolUse: [sb], Stop: [sb], SessionStart: [sb] } }
   const once = mergeCodexHooks(base, 'node "/k/codex-hooks.mjs"')
+  assert.deepEqual(once.hooks.UserPromptSubmit, once.hooks.PreToolUse)
   assert.equal(once.hooks.PreToolUse.length, 2)
   assert.equal(once.hooks.Stop.length, 2)
   assert.equal(once.hooks.SessionStart.length, 1)
@@ -199,6 +201,7 @@ test('the installed copy runs from plain .mjs files outside the repo', () => {
     const r = runHook(join(dir, 'codex-hooks.mjs'), bash('su' + 'do ls'))
     assert.match(r.stdout, /"permissionDecision":"deny".*bash-approve/)
     assert.doesNotMatch(r.stderr, /did not load/)
+    assert.match(smartHome(dir, join(dir, 'codex-hooks.mjs')).submit('Fix the crash'), /ponytail level full/)
     assert.match(runHook(join(dir, 'codex-hooks.mjs'), bash('git ' + 'push origin main')).stdout, /repo-rules/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -275,6 +278,90 @@ const withHome = (files, fn) => {
     fn(home)
   } finally { rmSync(home, { recursive: true, force: true }) }
 }
+
+function smartHome(home, hook = join(REPO, 'kit/codex-hooks.mjs')) {
+  const sb = join(home, '.claude/switchboard'), codex = join(home, 'codex')
+  const data = join(codex, 'plugins/data/ponytail-ponytail')
+  const project = join(data, 'ponytail-modes', createHash('sha256').update('/work/app').digest('hex'))
+  mkdirSync(dirname(project), { recursive: true })
+  const submit = (prompt, role = '') => {
+    const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codex, SWITCHBOARD_ROLE_RUN: role }
+    const input = JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, session_id: 'cx:1', cwd: '/work//app' })
+    const r = spawnSync(process.execPath, ['--no-warnings', hook], { env, input, encoding: 'utf8', timeout: 2000 })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    return r.stdout
+  }
+  return { sb, project, shared: join(data, '.ponytail-active'), submit }
+}
+
+const research = 'Research the best way to store these events locally'
+
+test('UserPromptSubmit sets both levels and logs one pick until the task changes', () => withHome({}, home => {
+  const { sb, project, shared, submit } = smartHome(home)
+  const out = submit('Fix the crash')
+  assert.match(out, /ponytail level full/)
+  const { hookSpecificOutput } = JSON.parse(out)
+  assert.equal(hookSpecificOutput.hookEventName, 'UserPromptSubmit')
+  assert.match(hookSpecificOutput.additionalContext, /Smart select: ponytail level full for this fix task/)
+  for (const path of [project, shared]) assert.equal(readFileSync(path, 'utf8'), 'full')
+  const ledger = join(sb, 'smart-picks.d/cx_1-select.jsonl')
+  const row = JSON.parse(readFileSync(ledger, 'utf8'))
+  assert.deepEqual([row.t, row.kind, row.session, row.task, row.pick], ['pick', 'ponytail', 'cx:1', 'fix', 'full'])
+  assert.deepEqual(JSON.parse(readFileSync(project + '.smart')), { session: 'cx:1', at: row.at })
+  assert.equal(submit('Fix it'), '')
+  assert.equal(submit('Research this'), '')
+  assert.equal(submit('Fix the same crash in the second worker process'), '')
+  assert.equal(submit('Is this finished or is there anything else left?'), '')
+  assert.match(submit(research), /ponytail is off for this research task/)
+  assert.equal(readFileSync(project, 'utf8'), 'off')
+  assert.equal(readFileSync(ledger, 'utf8').trim().split('\n').length, 2)
+}))
+
+test('UserPromptSubmit picks on the first prompt over a level an earlier chat left', () => withHome({}, home => {
+  const { project, submit } = smartHome(home)
+  writeFileSync(project, 'ultra')
+  assert.match(submit('Fix the crash'), /level full/)
+  assert.equal(readFileSync(project, 'utf8'), 'full')
+}))
+
+test('UserPromptSubmit remembers a manual change even on a short follow-up', () => withHome({}, home => {
+  const { project, submit } = smartHome(home)
+  assert.match(submit('Fix the crash'), /level full/)
+  writeFileSync(project, 'lite')
+  assert.equal(submit('OK'), '')
+  writeFileSync(project, 'full')
+  assert.equal(submit(research), '')
+  assert.equal(readFileSync(project, 'utf8'), 'full')
+}))
+
+test('UserPromptSubmit skips roles, disabled tuning and fresh owners without locking out later picks', () => withHome({
+  '.claude/switchboard/smart-settings.json': { kinds: { ponytail: { mode: 'off' } } },
+}, home => {
+  const { sb, project, shared, submit } = smartHome(home)
+  assert.equal(submit('Fix it'), '')
+  writeFileSync(join(sb, 'smart-settings.json'), JSON.stringify({ kinds: { ponytail: { mode: 'fixed', rules: { fix: 'lite' } } } }))
+  assert.equal(submit('Fix it', 'engineer-codex'), '')
+  writeFileSync(project + '.smart', JSON.stringify({ session: 'other', at: Date.now() }))
+  assert.equal(submit('Fix it'), '')
+  assert.ok(!existsSync(project) && !existsSync(shared))
+  writeFileSync(project + '.smart', JSON.stringify({ session: 'other', at: Date.now() - 600_000 }))
+  assert.match(submit('Fix it'), /level lite for this fix task .*your rule for fix/)
+}))
+
+test('UserPromptSubmit learns from the shared pick history', () => withHome({
+  '.claude/switchboard/smart-learned.json': { stats: { ponytail: { fix: { full: { n: 6, useful: 1 }, ultra: { n: 6, useful: 6 } } } } },
+}, home => {
+  assert.match(smartHome(home).submit('Fix the crash'), /level ultra .*learned/)
+}))
+
+test('UserPromptSubmit leaves the level alone when settings cannot be parsed', () => withHome({
+  '.claude/switchboard/smart-settings.json': '{',
+}, home => {
+  const { project, shared, submit } = smartHome(home)
+  assert.equal(submit('Fix the crash'), '')
+  assert.ok(!existsSync(project) && !existsSync(shared))
+}))
 
 test('account-guard: aws with a picked profile is told to rerun with it, unpicked is refused, a set profile passes', () => {
   const repo = 'Documents/GitHub/app'
@@ -357,6 +444,83 @@ test('paid-guard: a provider with a confirmed limit runs, an unconfirmed one is 
     assert.match(await paidGuard(mcp, down), /did not answer/)
   })
 })
+
+const waitFiles = {
+  '.claude/switchboard/window.json': { workspace: '/x', port: 5678, hubToken: 'a+b' },
+  '.claude/switchboard/ask/chats.mjs': `
+    export const follow = (s, id) => s.next[id] ?? id
+    export const outcomeIn = (s, id) => ({ finished: s.reports[id] != null })
+    export const label = c => c.name
+    export const finishText = (s, ids) => ids.map(id => s.reports[id]).join(' | ')
+  `,
+}
+const waitState = () => ({
+  chats: [{ sessionId: 'next', name: 'Build' }, { sessionId: 'qa', name: 'Review' }],
+  links: [{ from: 's1', to: ['old', 'done'] }, { from: 's1', to: ['qa', 'old'] }],
+  progress: [], next: { old: 'next' }, reports: { done: 'Checked' },
+})
+
+test('chat-wait: Stop names only unfinished chats after a handoff and skips role runs', () => withHome({
+  ...waitFiles, 'hub.mjs': `globalThis.fetch = async () => Response.json(${JSON.stringify(waitState())})`,
+}, home => {
+  const end = role => {
+    const env = { ...process.env, HOME: home, USERPROFILE: home, SWITCHBOARD_ROLE_RUN: role }
+    const r = spawnSync(process.execPath, ['--no-warnings', '--import', join(home, 'hub.mjs'), join(REPO, 'kit/codex-hooks.mjs')], { input: JSON.stringify(stopPayload()), encoding: 'utf8', env })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout && JSON.parse(r.stdout)
+  }
+  assert.deepEqual(end(''), { decision: 'block', reason: 'You are waiting on Build, Review (still working). Call chats_wait with chats ["next","qa"] to keep waiting, or ask Kenneth to remove the wait.' })
+  assert.equal(end('engineer-codex'), '')
+}))
+
+test('chat-wait: reports once and ends each link with its stored ids', () => withHomeAsync(waitFiles, async home => {
+  const state = waitState(), posts = []
+  const io = { home, dir: home, fetch: async (url, options) => {
+    if (options.method === 'POST') {
+      posts.push([url, JSON.parse(options.body)])
+      return new Response()
+    }
+    assert.equal(url, 'http://127.0.0.1:5678/hub/state?fields=chats,progress,links,pause&token=a%2Bb')
+    return Response.json(state)
+  } }
+  assert.match(await waitHold(stopPayload(), io), /still working/)
+  assert.deepEqual(posts, [])
+  Object.assign(state.reports, { next: 'Built', qa: 'Passed' })
+  assert.equal(await waitHold(stopPayload({ stop_hook_active: true }), io), 'Built | Checked | Passed')
+  assert.deepEqual(posts, [
+    ['http://127.0.0.1:5678/hub', { token: 'a+b', kind: 'link-end', from: 's1', to: ['old', 'done'] }],
+    ['http://127.0.0.1:5678/hub', { token: 'a+b', kind: 'link-end', from: 's1', to: ['qa', 'old'] }],
+  ])
+  state.links = []
+  assert.equal(await waitHold(stopPayload({ stop_hook_active: true }), io), undefined)
+}))
+
+test('chat-wait: auto and foreign links, pauses and limits do not hold Stop', () => withHomeAsync(waitFiles, async home => {
+  for (const extra of [
+    { links: [{ from: 's1', to: ['qa'], auto: true }, { from: 'other', to: ['qa'] }] },
+    { pause: { chats: [{ sessionId: 's1' }] } },
+    { progress: [{ sessionId: 's1', limited: true }] },
+  ]) {
+    assert.equal(await waitHold(stopPayload(), { home, dir: home, fetch: async () => Response.json({ ...waitState(), ...extra }) }), undefined)
+  }
+}))
+
+test('chat-wait: 45 holds per session until a fresh Stop', () => withHomeAsync(waitFiles, async home => {
+  const state = waitState()
+  state.links.push({ from: 's2', to: ['qa'] })
+  const io = { home, dir: home, fetch: async () => Response.json(state) }
+  const again = stopPayload({ stop_hook_active: true })
+  for (let i = 0; i < 45; i++) assert.match(await waitHold(i ? again : stopPayload(), io), /still working/)
+  assert.equal(await waitHold(again, io), undefined)
+  assert.match(await waitHold({ ...again, session_id: 's2' }, io), /still working/)
+  assert.match(await waitHold(stopPayload(), io), /still working/)
+}))
+
+test('chat-wait: no hold without the installed chats module', () => withHomeAsync({
+  '.claude/switchboard/window.json': waitFiles['.claude/switchboard/window.json'],
+}, async home => {
+  assert.equal(await waitHold(stopPayload(), { home, dir: home, fetch: async () => Response.json(waitState()) }), undefined)
+}))
 
 const pw = (name, extra = {}) => ({ hook_event_name: 'PostToolUse', session_id: 's1', turn_id: 't1', tool_use_id: `u-${name}`, tool_name: name, tool_input: {}, tool_response: 'ok', ...extra })
 
@@ -530,5 +694,23 @@ test('a Workbench patch outside the folder needs an open change that names every
     assert.match(run(up), /log this change first/)
     record('open', 'broken')
     assert.match(run(up), /log this change first/)
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+test('Codex usage pause holds a held chat\'s tools but reads until its resumeAt', () => {
+  const home = mkdtempSync(join(tmpdir(), 'cx-pause-'))
+  const dir = join(home, '.claude', 'switchboard')
+  mkdirSync(dir, { recursive: true })
+  const hold = resumeAt => writeFileSync(join(dir, 'codex-limits.json'), JSON.stringify({ windows: [], paused: true, pause: { kind: 'codex_five_hour', percent: 99, resumeAt, chats: [{ sessionId: 'held' }] } }))
+  const shell = { session_id: 'held', tool_name: 'exec_command', cwd: home, tool_input: { cmd: 'ls' } }
+  try {
+    assert.equal(preToolUse(shell, home), undefined)
+    hold(Date.now() + 60_000)
+    assert.match(preToolUse(shell, home), /Switchboard paused.*continue after the reset/)
+    assert.match(preToolUse({ session_id: 'held', tool_name: 'apply_patch', cwd: home, tool_input: { command: '' } }, home), /Switchboard paused/)
+    assert.equal(preToolUse({ ...shell, session_id: 'other' }, home), undefined)
+    assert.equal(preToolUse({ session_id: 'held', tool_name: 'read_file', cwd: home, tool_input: {} }, home), undefined)
+    hold(Date.now() - 1)
+    assert.equal(preToolUse(shell, home), undefined)
   } finally { rmSync(home, { recursive: true, force: true }) }
 })

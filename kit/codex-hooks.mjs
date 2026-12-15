@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One Codex hook for PreToolUse, PostToolUse and Stop, reusing the mods' own checks:
+// One Codex hook for UserPromptSubmit, PreToolUse, PostToolUse and Stop:
 // bash-approve, repo-rules and account-guard on commands and patches, phone-mode on questions, done-check on the way out.
 // Setup installs this file beside type-stripped .mjs copies of those mods (~/.codex/switchboard-guard),
 // so it runs on plain Node and outlives a moved repo. From the repo it loads the .ts files (Node 22.6+).
@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import * as nodeModule from 'node:module'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -18,6 +18,7 @@ export const GUARD_MODS = (() => { try { return JSON.parse(readFileSync(join(HER
 export const guardCopyFiles = mods => [
   ['codex-hooks.mjs', 'kit/codex-hooks.mjs', false],
   ['guard-mods.json', 'kit/guard-mods.json', false],
+  ['smart-select/hooks/smart.mjs', 'smart-select/hooks/smart.ts', true],
   ...mods.map(m => [`${m}/hooks/register.mjs`, `${m}/hooks/register.ts`, true]),
   // A mod's vendored detector, beside its register.mjs. A mod without one has no such file, and both readers skip it.
   ...mods.map(m => [`${m}/hooks/vendor/avoid-ai-writing/patterns.js`, `${m}/hooks/vendor/avoid-ai-writing/patterns.js`, false]),
@@ -48,9 +49,9 @@ export function refreshCopy(here, root) {
 // Only when run as the hook: kit.mjs and the tests import this file and must not refresh.
 try { if (pathToFileURL(realpathSync(process.argv[1] ?? '')).href === import.meta.url) refreshCopy(HERE, JSON.parse(readFileSync(join(HERE, 'source.json'), 'utf8')).root) } catch { /* run from the repo, or the repo is gone, or imported */ }
 
-const modUrl = name => {
-  const copy = join(HERE, name, 'hooks/register.mjs')
-  return pathToFileURL(existsSync(copy) ? copy : join(HERE, '..', name, 'hooks/register.ts')).href
+const modUrl = (name, file = 'register') => {
+  const copy = join(HERE, name, 'hooks', file + '.mjs')
+  return pathToFileURL(existsSync(copy) ? copy : join(HERE, '..', name, 'hooks', file + '.ts')).href
 }
 
 // Kept for when the mods fail to load, so a broken install still refuses the worst commands.
@@ -151,6 +152,16 @@ function phoneGuard(p, home) {
   return denial(input)
 }
 
+// Codex's read-only tools, which run through a usage pause.
+const READS = new Set(['read_file', 'list_dir', 'grep_files', 'view_image'])
+
+/** Switchboard's Codex usage pause (codex-limits.json): until its resumeAt, a held chat's tools but reads are refused. Chats it did not hold get no continue, so they run on. */
+function pauseGuard(name, session, home, now = Date.now()) {
+  const k = readJson(join(home, '.claude', 'switchboard', 'codex-limits.json'))
+  if (k.paused !== true || READS.has(name) || now >= (k.pause?.resumeAt ?? Infinity) || !k.pause?.chats?.some?.(c => c?.sessionId === session)) return undefined
+  return `Switchboard paused this chat at ${k.pause?.percent ?? 99}% of the Codex usage limit. Stop here and end your turn without more tool calls; Switchboard sends a continue after the reset.`
+}
+
 // Codex asks through the switchboard MCP; AskUserQuestion is a Claude tool.
 const forCodex = s => s?.replace(/AskUserQuestion if you are the lead, mcp__switchboard__ask if you are a subagent/g, 'mcp__switchboard__ask').replace(/AskUserQuestion/g, 'mcp__switchboard__ask')
 const isAsk = name => /^(?:request_user_input(?:_async)?|mcp__switchboard__ask|switchboard[./]ask)$/.test(name)
@@ -160,6 +171,8 @@ export const preToolUse = (p, home = homedir()) => forCodex(preToolUseRaw(p, hom
 
 function preToolUseRaw(p, home) {
   const name = p.tool_name ?? ''
+  const held = pauseGuard(name, p.session_id, home)
+  if (held) return held
   if (SHELLS.has(name)) {
     const command = commandOf(p.tool_input)
     const why = hardDeny(command, { cwd: p.cwd, home })
@@ -310,6 +323,52 @@ function postRows(p) {
 
 const STATE = join(homedir(), '.claude', 'switchboard', 'codex-hooks')
 
+const NEW_TASK_MIN = 40
+const told = c =>
+  c.pick === 'off'
+    ? `Smart select: ponytail is off for this ${c.task} task (${c.why}). Work normally; the user can change it with /ponytail.`
+    : `Smart select: ponytail level ${c.pick} for this ${c.task} task (${c.why}). Work at that level; the user can change it with /ponytail.`
+
+async function userPromptSubmit({ prompt, session_id: session, cwd }) {
+  if (process.env.SWITCHBOARD_ROLE_RUN || !session || !cwd || !prompt || prompt.startsWith('<task-notification>')) return
+  const data = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'plugins/data/ponytail-ponytail')
+  if (!existsSync(data)) return
+  const { classify, RULE, LEVELS, cleanSettings, tuneOf, smartPick, pickRow, modeFiles } = await import(modUrl('smart-select', 'smart'))
+  const sb = dirname(STATE)
+  const optionalJson = path => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+  const tune = tuneOf(cleanSettings(optionalJson(join(sb, 'smart-settings.json'))), 'ponytail')
+  if (tune.mode === 'off') return
+  const id = session.replace(/[^\w.-]/g, '_')
+  const file = join(STATE, `smart-${id}.json`)
+  const state = optionalJson(file)
+  if (state.manual) return
+  const { project, shared } = await modeFiles(data, normalize(cwd))
+  const owner = optionalJson(project + '.smart'), at = Date.now()
+  if (owner.session && owner.session !== session && at - owner.at < 10 * 60_000) return
+  const level = existsSync(project) && readFileSync(project, 'utf8').trim()
+  mkdirSync(STATE, { recursive: true })
+  if (/^\s*\/ponytail\b/.test(prompt) || (state.wrote && level && level !== state.wrote)) {
+    writeFileSync(file, JSON.stringify({ ...state, manual: true }))
+    return
+  }
+  const task = classify(prompt)
+  if (state.task && (prompt.length < NEW_TASK_MIN || task === 'other' || task === state.task)) return
+  const rule = RULE[task], base = tune.rules[task] ?? rule.level
+  const picked = tune.mode === 'fixed' ? { pick: base, why: rule.why }
+    : smartPick('ponytail', task, base, rule.why, LEVELS, optionalJson(join(sb, 'smart-learned.json')), tune)
+  const why = tune.rules[task] && picked.pick === base ? `your rule for ${task}` : picked.why
+  const row = pickRow({ at, session, cwd, kind: 'ponytail', task, pick: picked.pick, why, options: LEVELS })
+  mkdirSync(dirname(project), { recursive: true })
+  writeFileSync(project, row.pick)
+  writeFileSync(shared, row.pick)
+  writeFileSync(project + '.smart', JSON.stringify({ session, at }))
+  writeFileSync(file, JSON.stringify({ task, key: row.key, wrote: row.pick, manual: false }))
+  const ledger = join(sb, 'smart-picks.d', `${id}-select.jsonl`)
+  mkdirSync(dirname(ledger), { recursive: true })
+  appendFileSync(ledger, JSON.stringify(row) + '\n')
+  return told(row)
+}
+
 /** Keeps what a turn did, per session, from PostToolUse: code mode hides the edits and commands from the rollout. */
 export function post(p, { dir = STATE, home = homedir() } = {}) {
   // code mode hides edits from PreToolUse, so a patch seen here still claims its files
@@ -387,12 +446,11 @@ async function providerCap(key, { dir, state, now, fetch: get, secret }) {
   return cap
 }
 
-/** Tells the hub window for this folder what the guard did; silent when none holds it. */
-async function reportHub(home, cwd, action, detail, sessionId) {
+function hubFor(home, cwd) {
   const dir = join(home, '.claude', 'switchboard')
   let best
   try {
-    for (const f of (await import('node:fs')).readdirSync(dir)) {
+    for (const f of readdirSync(dir)) {
       if (!f.endsWith('.json') || f === 'workspaces.json') continue
       const j = readJson(join(dir, f))
       const w = typeof j.workspace === 'string' ? j.workspace.replace(/\/+$/, '') : ''
@@ -400,6 +458,12 @@ async function reportHub(home, cwd, action, detail, sessionId) {
       if (!best || w.length > best.w.length) best = { port: j.port, token: j.hubToken, w }
     }
   } catch { return }
+  return best
+}
+
+/** Tells the hub window for this folder what the guard did; silent when none holds it. */
+async function reportHub(home, cwd, action, detail, sessionId) {
+  const best = hubFor(home, cwd)
   if (!best) return
   await withTimeout(2000, () => fetch(`http://127.0.0.1:${best.port}/hub`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: best.token, kind: 'guard', mod: 'paid-guard', action, detail, sessionId }) }))
 }
@@ -466,12 +530,51 @@ export function tabsHold(p, { dir = STATE, read = f => readFileSync(f, 'utf8') }
   return tabReason(held)
 }
 
+export async function waitHold(p, { home = homedir(), dir = STATE, fetch: request = fetch } = {}) {
+  const self = p.session_id
+  if (!self || !p.cwd) return
+  try {
+    const file = join(dir, `wait-${encodeURIComponent(self)}.json`)
+    if (!p.stop_hook_active && existsSync(file)) writeFileSync(file, '{}')
+    const blocks = readJson(file).blocks ?? 0
+    if (blocks >= 45) return
+    const hub = hubFor(home, p.cwd)
+    if (!hub) return
+    const { follow, outcomeIn, finishText, label } = await import(pathToFileURL(join(home, '.claude', 'switchboard', 'ask', 'chats.mjs')).href)
+    const url = `http://127.0.0.1:${hub.port}/hub`
+    const res = await request(`${url}/state?fields=chats,progress,links,pause&token=${encodeURIComponent(hub.token)}`, { signal: AbortSignal.timeout(2000) })
+    if (!res.ok) return
+    const s = await res.json()
+    if (s.pause?.chats?.some(c => c.sessionId === self) || s.progress.find(c => c.sessionId === self)?.limited) return
+    const links = s.links?.filter(l => l.from === self && !l.auto)
+    if (!links?.length) return
+    const ids = [...new Set(links.flatMap(l => l.to.map(id => follow(s, id))))]
+    const now = Date.now()
+    const open = ids.filter(id => !outcomeIn(s, id, now).finished)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, JSON.stringify({ blocks: blocks + 1 }))
+    if (open.length) {
+      const names = open.map(id => label(s.chats.find(c => c.sessionId === id) ?? { sessionId: id }))
+      return `You are waiting on ${names.join(', ')} (still working). Call chats_wait with chats ${JSON.stringify(open)} to keep waiting, or ask Kenneth to remove the wait.`
+    }
+    // The hub matches the stored ids, even after a handoff.
+    await Promise.allSettled(links.map(l => request(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(1000),
+      body: JSON.stringify({ token: hub.token, kind: 'link-end', from: self, to: l.to }),
+    })))
+    return finishText(s, ids)
+  } catch { return undefined }
+}
+
 async function main() {
   let p
   try { p = JSON.parse(readFileSync(0, 'utf8')) } catch { return }
   // ponytail: a crash in here lets the call through, but a shell command still meets the fallback list.
   try {
-    if (p.hook_event_name === 'PreToolUse') {
+    if (p.hook_event_name === 'UserPromptSubmit') {
+      const additionalContext = await userPromptSubmit(p).catch(() => undefined)
+      if (additionalContext) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }))
+    } else if (p.hook_event_name === 'PreToolUse') {
       const why = preToolUse(p) ?? await paidGuard(p)
       if (why) deny(why)
     } else if (p.hook_event_name === 'PostToolUse') {
@@ -480,7 +583,8 @@ async function main() {
       // A role run (engineer-codex, qa-codex) ends on its Report; the lead's done-check is not its own.
       const r = process.env.SWITCHBOARD_ROLE_RUN ? undefined : stop(p)
       const tabs = tabsHold(p)
-      const reason = [r?.reason, tabs].filter(Boolean).join('\n')
+      const wait = process.env.SWITCHBOARD_ROLE_RUN ? undefined : await waitHold(p)
+      const reason = [r?.reason, tabs, wait].filter(Boolean).join('\n')
       if (reason) process.stdout.write(JSON.stringify({ decision: 'block', reason }))
       // this hook gets no session end, so a role run frees its files here
       else if (process.env.SWITCHBOARD_ROLE_RUN) releaseClaims(p.session_id, homedir())

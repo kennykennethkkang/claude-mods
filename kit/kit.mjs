@@ -114,7 +114,7 @@ The rules above name Claude Code tools. In Codex use these instead:
 - Agent and role subagents: \`spawn_agent\` (roles live in ~/.codex/agents), then \`wait_agent\`.
 - ListAgents: run both \`claude agents --json\` in the shell (Claude chats in every project) and \`mcp__switchboard__chats_check\` (this project, Codex chats too). \`list_agents\` shows only your own subagents.
 - SendMessage: \`send_message\` or \`send_input\`, whichever is listed, to your own subagents only. No tool reaches another chat: ask the user instead through \`mcp__switchboard__ask\`, naming each busy chat, what you will change and when, and whether to go ahead.
-- Skill tool: read the SKILL.md under ~/.agents/skills/<name>/.
+- Skill tool: read the SKILL.md under ~/.agents/skills/<name>/. Plugins a Claude chat turns on with tool_on (marketing-skills, aws-core, bland, auth0, playwright, founder, claude-seo) are off in Switchboard's Codex runs (-p switchboard): read their SKILL.md under ~/.codex/plugins/cache/<marketplace>/<plugin>/ when the task needs one.
 - Task tools: \`update_plan\` when listed, else keep the task list in your replies. ToolSearch: not needed, tools are already loaded.
 - \`mcp__switchboard__*\` tools keep their names (the switchboard MCP is in ~/.codex/config.toml).
 `
@@ -272,10 +272,10 @@ export function codexAgent(md, prefix = '') {
 export const codexRoleNames = names => names.filter(n => !/-codex\.md$/.test(n))
 
 const CODEX_HOOK = 'codex-hooks.mjs'
-/** ~/.codex/hooks.json with the kit's guard on PreToolUse, PostToolUse and Stop: its own group, found by script name, rewritten when the path moves, others kept. */
+/** ~/.codex/hooks.json with the kit's guard on UserPromptSubmit, PreToolUse, PostToolUse and Stop: its own group, found by script name, rewritten when the path moves, others kept. */
 export function mergeCodexHooks(cfg, command) {
   const hooks = { ...(cfg?.hooks ?? {}) }
-  for (const event of ['PreToolUse', 'PostToolUse', 'Stop']) {
+  for (const event of ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop']) {
     const groups = (hooks[event] ?? [])
       .map(g => (g.hooks?.some(h => String(h.command).includes(CODEX_HOOK)) ? { ...g, hooks: g.hooks.filter(h => !String(h.command).includes(CODEX_HOOK)) } : g))
       .filter(g => g.hooks?.length !== 0)

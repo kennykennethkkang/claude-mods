@@ -2,28 +2,60 @@
 // Runs each role agent headless on each model over tasks with hidden scoring, then prints a table and a pick per role.
 // --codex gpt-6-luna@high,gpt-5.6-terra@medium runs engineer and qa through codex exec instead (arms show as codex:model@effort)
 // --agents <dir> reads role files from there instead of ~/.claude/agents, to bench role-file variants (use a separate --out per variant)
-// usage: bench.mjs [--models fable,opus,sonnet,haiku] [--efforts medium,xhigh] [--tasks t12,q3] [--roles engineer,qa,researcher] [--reps 1] [--jobs 2] [--out dir] [--report]
+// usage: bench.mjs [--models fable,opus,sonnet,haiku] [--efforts medium,xhigh] [--tasks t12,q3] [--roles engineer,qa,researcher] [--reps 1] [--jobs 2] [--out dir] [--tasks-dir dir] [--report]
 import { CLAUDE_SANDBOX, codexArgs } from './sandbox.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(new URL(import.meta.url).pathname)
-const TASKS = path.join(HERE, '..', 'tasks')
+export const DEFAULT_TASKS = path.join(HERE, '..', 'tasks')
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d }
+const TASKS = path.resolve(arg('tasks-dir', DEFAULT_TASKS))
+const IS_MAIN = !!process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
 // an arm is model or model@effort; --efforts crosses every model with each level
 const EFFORTS = arg('efforts', '').split(',').filter(Boolean)
 const CODEX = arg('codex', '').split(',').filter(Boolean).map(a => `codex:${a}`)
 const MODELS = CODEX.length ? CODEX : arg('models', 'fable,opus,sonnet,haiku').split(',').flatMap(m => EFFORTS.length ? EFFORTS.map(e => `${m}@${e}`) : [m])
 const ONLY = arg('tasks', '').split(',').filter(Boolean)
-const tasksOf = role => ROLES[role].filter(t => (!ONLY.length || ONLY.includes(t)) && fs.existsSync(path.join(TASKS, t)))
+const tasksOf = role => tasksFor({ role, dir: TASKS, only: ONLY })
 const ROLES = {
   engineer: ['t8', 't9', 't10', 't11', 't12', 't13', 'p1', 'p2'], qa: ['q1', 'q2', 'q3'], researcher: ['r1', 'r2'], Explore: ['r1', 'r2'],
   designer: ['d1'], ops: ['o1'], growth: ['g1'],
 }
 const roles = arg('roles', (CODEX.length ? ['engineer', 'qa'] : Object.keys(ROLES)).join(',')).split(',').filter(r => ROLES[r])
+// --tasks-dir: engineer takes every task with hidden/ there; other roles keep their named lists
+export function discoverTasks(dir) {
+  return fs.readdirSync(dir).filter(t => fs.existsSync(path.join(dir, t, 'hidden'))).sort()
+}
+export function tasksFor({ role, dir = TASKS, only = [], roles = ROLES }) {
+  const list = role === 'engineer' && dir !== DEFAULT_TASKS ? discoverTasks(dir) : roles[role] || []
+  return list.filter(t => (!only.length || only.includes(t)) && fs.existsSync(path.join(dir, t)))
+}
+// per-task hooks, see bench-kit/heavy/FORMAT.md: setup.mjs runs before the agent, score.mjs after hidden/ is in the run dir
+export function parseScore(out) {
+  for (const line of String(out ?? '').split('\n').reverse()) {
+    let j
+    try { j = JSON.parse(line) } catch { continue }
+    if (typeof j?.pass === 'number' && typeof j?.total === 'number') return { pass: j.pass, total: j.total }
+  }
+  return null
+}
+export function runSetup(taskDir, runDir) {
+  const f = path.join(taskDir, 'setup.mjs')
+  if (!fs.existsSync(f)) return ''
+  const r = spawnSync('node', [f, runDir], { cwd: taskDir, encoding: 'utf8', timeout: 600e3 })
+  return r.status === 0 ? '' : `setup.mjs exit ${r.status}: ${(r.stderr || r.stdout || r.error?.message || '').slice(-300)}`
+}
+export function runScore(taskDir, runDir) {
+  const r = spawnSync('node', [path.join(taskDir, 'score.mjs'), runDir], { cwd: taskDir, encoding: 'utf8', timeout: 600e3 })
+  const s = parseScore(r.stdout)
+  if (!s) throw new Error(`score.mjs gave no JSON line: ${String(r.stdout ?? '').slice(-200)}${String(r.stderr ?? '').slice(-200)}`)
+  return s
+}
 const REPS = +arg('reps', 1), JOBS = +arg('jobs', 2)
 function pythonRun(args, options) {
   if (process.platform !== 'win32') return spawnSync('python3', args, options)
@@ -37,13 +69,12 @@ const RESULTS = path.join(OUT, 'results.json')
 const RUNS = path.join(os.tmpdir(), 'model-bench-runs', `${path.basename(OUT)}-${createHash('sha1').update(OUT).digest('hex').slice(0, 8)}`)
 const TOT = { t8: 8, t9: 7, t10: 7, t11: 8, t12: 23, t13: 17, p1: 80, p2: 55 }
 // project tasks run long: bigger budget and timeout
-const big = task => task.startsWith('p')
+// heavy tasks from --tasks-dir are all long: project budget and timeout
+export const big = (task, dir = TASKS) => dir !== DEFAULT_TASKS || task.startsWith('p')
 const total = task => TOT[task] ?? fs.readdirSync(path.join(TASKS, task, 'hidden')).map(f => fs.readFileSync(path.join(TASKS, task, 'hidden', f), 'utf8'))
   .reduce((n, s) => n + (s.match(/^\s*(?:def test_|(?:test|it)\()/gm) || []).length, 0)
 const UNATTENDED = '\n\nYou are running unattended: nobody will answer questions, so decide and proceed. Work only inside the current directory. When finished, reply with a short summary.'
 
-fs.mkdirSync(OUT, { recursive: true })
-fs.mkdirSync(RUNS, { recursive: true })
 const results = fs.existsSync(RESULTS) ? JSON.parse(fs.readFileSync(RESULTS, 'utf8')) : []
 const save = () => fs.writeFileSync(RESULTS, JSON.stringify(results, null, 1))
 
@@ -119,6 +150,11 @@ function codex(arm, role, prompt, cwd, ms) {
 const tap = s => +(s.match(/^# pass (\d+)/m)?.[1] ?? 0)
 
 function scoreEngineer(task, dir) {
+  if (fs.existsSync(path.join(TASKS, task, 'score.mjs'))) {
+    fs.cpSync(path.join(TASKS, task, 'hidden'), dir, { recursive: true })
+    const { pass, total } = runScore(path.join(TASKS, task), dir)
+    return total > 0 ? Math.min(pass, total) / total : 0
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-'))
   fs.cpSync(dir, tmp, { recursive: true, filter: s => !/(node_modules|\.venv|__pycache__|\.claude)$/.test(s) })
   const hidden = path.join(TASKS, task, 'hidden')
@@ -197,6 +233,13 @@ async function run({ role, model, task, rep }) {
   const rules = path.join(os.homedir(), '.claude', 'CLAUDE.md')
   if (!isCodex && fs.existsSync(rules)) fs.copyFileSync(rules, path.join(dir, '.claude', 'CLAUDE.md'))
   const prompt = fs.readFileSync(path.join(TASKS, task, 'TASK.md'), 'utf8') + UNATTENDED
+  const setupErr = runSetup(path.join(TASKS, task), dir)
+  if (setupErr) {
+    const i = results.findIndex(r => r.id === id)
+    const row = { id, role, model, task, rep, cost: 0, wall: 0, score: 0, error: setupErr }
+    if (i >= 0) results[i] = row; else results.push(row)
+    save(); console.log(`${id}: ${setupErr}`); return
+  }
   const t0 = Date.now()
   const d = isCodex ? await codex(model, role, prompt, dir, (big(task) ? 90 : 20) * 60e3) : await claude(['-p', prompt, '--agent', role, '--setting-sources', 'project', '--model', model.split('@')[0], ...(model.includes('@') ? ['--effort', model.split('@')[1]] : []),
     ...CLAUDE_SANDBOX, '--output-format', 'json', '--max-budget-usd', big(task) ? '25' : '6'], dir, (big(task) ? 90 : 20) * 60e3)
@@ -245,6 +288,9 @@ function report() {
   console.log(text)
 }
 
+if (IS_MAIN) {
+fs.mkdirSync(OUT, { recursive: true })
+fs.mkdirSync(RUNS, { recursive: true })
 // --rescore re-judges finished rubric runs from their kept run dirs, no new sessions
 if (process.argv.includes('--rescore')) {
   for (const r of results.filter(r => roles.includes(r.role) && tasksOf(r.role).includes(r.task) && fs.existsSync(path.join(TASKS, r.task, 'rubric.md')))) {
@@ -262,3 +308,4 @@ if (process.argv.includes('--rescore')) {
   await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) await run(queue.shift()) }))
 }
 report()
+}

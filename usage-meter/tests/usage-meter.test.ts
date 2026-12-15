@@ -15,11 +15,20 @@ import { liveShells, noteShell, shellsDone } from '../hooks/shells.ts'
 import { codexDenial } from '../hooks/codex-first.ts'
 import { register, timerWork } from '../hooks/register.ts'
 import { st } from '../hooks/state.ts'
-import { readSmart, smartPick as smartModelPick } from '../hooks/smart.ts'
+import { classify, readSmart, smartPick as smartModelPick } from '../hooks/smart.ts'
+
+test('classifies the spawn brief without the Goal instructions', () => {
+  expect(classify('Fix the layout. Run indefinitely is on. Audit for bugs. `Run indefinitely: done`.')).toBe('fix')
+})
+
+test('a model override needs enough samples for the rule pick', () => {
+  const learned = { stats: { model: { fix: { haiku: { n: 5, useful: 1 }, sonnet: { n: 10, useful: 10 } } } }, settings: { minN: 6 } }
+  expect(smartModelPick('model', 'fix', 'haiku', 'rule', ['haiku', 'sonnet'], learned).pick).toBe('haiku')
+})
 
 test('model picks read smart settings at use time', async () => {
   const files = new Map([
-    ['/u/.claude/switchboard/smart-learned.json', JSON.stringify({ stats: { model: { fix: { sonnet: { n: 4, useful: 4 } } } } })],
+    ['/u/.claude/switchboard/smart-learned.json', JSON.stringify({ stats: { model: { fix: { haiku: { n: 4, useful: 1 }, sonnet: { n: 4, useful: 4 } } } } })],
     ['/u/.claude/switchboard/smart-settings.json', JSON.stringify({ minN: 4, margin: 0, kinds: { model: { mode: 'learn' } } })],
   ])
   const $ = { env: { get: async () => '/u' }, fs: { read: async (file: string) => { const data = files.get(file); if (!data) throw new Error('missing'); return data } } } as unknown as EngineInterface
@@ -422,6 +431,14 @@ test('a spawn logs role and model picks; an escalation logs the model final', as
   const learned = await $.agent.spawn({ subagentType: 'designer', prompt: 'Fix the crash in web/board.tsx', description: 'x' } as never)
   expect(learned.model).toBe('opus')
   expect(rows().filter(r => r.kind === 'model').at(-1)).toMatchObject({ pick: 'opus', why: 'learned: opus kept 100% of 8' })
+  files.set('/u/.claude/agents/Explore.md', '---\nname: Explore\nmodel: haiku\n---\n')
+  files.set('/u/.claude/switchboard/smart-learned.json', JSON.stringify({ stats: { model: {
+    fix: { sonnet: { n: 10, useful: 2 }, haiku: { n: 20, useful: 20 } },
+    research: { haiku: { n: 10, useful: 2 }, opus: { n: 20, useful: 20 } },
+  } } }))
+  const designer = await $.agent.spawn({ subagentType: 'designer', prompt: 'Fix the crash', description: 'x' } as never)
+  const explore = await $.agent.spawn({ subagentType: 'Explore', prompt: 'Compare two libraries', description: 'x' } as never)
+  expect([designer.model, explore.model]).toEqual(['sonnet', 'haiku'])
   void s
 })
 
