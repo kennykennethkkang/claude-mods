@@ -12,7 +12,7 @@ import { heldNow, holdDenial, holdLine, holdTick, hubHold, noteActive, overLimit
 import { additive, agentFileModel, cleanReport, debugBrief, escalationNote, learnRun, memoryDir, pickModel, spawnModel, type Learned, type Run } from '../hooks/model.ts'
 import { redact } from '../hooks/redact.ts'
 import { liveShells, noteShell, shellsDone } from '../hooks/shells.ts'
-import { codexDenial } from '../hooks/codex-first.ts'
+import { LIMIT_TEXT, codexDenial, codexOutDenial } from '../hooks/codex-first.ts'
 import { register, timerWork } from '../hooks/register.ts'
 import { st } from '../hooks/state.ts'
 import { classify, readSmart, smartPick as smartModelPick } from '../hooks/smart.ts'
@@ -52,6 +52,34 @@ test('routes eligible engineer and qa starts to Codex once per brief', () => {
   expect(codexDenial({ ...input, prompt: 'new brief', seen: new Set(), codex: windows.map(w => ({ ...w, percentUsed: 86 })) })).toBeUndefined()
   expect(codexDenial({ ...input, prompt: 'new brief', seen: new Set(), codex: windows.map(w => ({ ...w, resetsAt: '2000-01-01T00:00:00.000Z' })) })).toContain('Codex has 100% of its week left')
   expect(codexDenial({ ...input, prompt: 'new brief', seen: new Set(), codex: [] })).toBeUndefined()
+})
+
+test('routes nothing to Codex for a while after a Codex job stopped on its limit', () => {
+  const windows = [
+    { kind: 'codex_seven_day', percentUsed: 10, resetsAt: '2030-01-08T00:00:00.000Z' },
+    { kind: 'codex_five_hour', percentUsed: 20, resetsAt: '2030-01-01T05:00:00.000Z' },
+  ], now = 1_800_000_000_000
+  const input = { role: 'engineer', prompt: 'fix bug', session: 's1', enabled: true, roleFile: true, codex: windows, claude: [{ kind: 'seven_day', percentUsed: 90 }], now, seen: new Set<string>() }
+  expect(codexDenial({ ...input, limitAt: now - 60_000 })).toBeUndefined()
+  expect(codexDenial({ ...input, limitAt: now - 31 * 60_000 })).toContain('Send this to engineer-codex')
+})
+
+test('holds Codex jobs back while Codex is near its limit or just hit it', () => {
+  const now = Date.parse('2030-01-01T00:00:00.000Z')
+  const week = (percentUsed: number, resetsAt = '2030-01-04T00:00:00.000Z') => [{ kind: 'codex_seven_day', percentUsed, resetsAt }]
+  expect(codexOutDenial({ role: 'engineer-codex', codex: week(99), now })).toBe('Switchboard: Codex is at 99% of its week limit, resets in 72h 0m, so a Codex job could stop halfway. Send this brief to engineer (Claude) instead.')
+  expect(codexOutDenial({ role: 'qa-codex', codex: [{ kind: 'codex_five_hour', percentUsed: 90, resetsAt: '2030-01-01T01:00:00.000Z' }], now })).toContain('90% of its 5-hour limit, resets in 1h 0m')
+  expect(codexOutDenial({ role: 'qa-codex', codex: week(99), now })).toContain('Send this brief to qa (Claude)')
+  expect(codexOutDenial({ role: 'engineer-codex', codex: week(85), now })).toBeUndefined()
+  expect(codexOutDenial({ role: 'engineer-codex', codex: week(99, '2029-12-31T00:00:00.000Z'), now })).toBeUndefined()
+  expect(codexOutDenial({ role: 'engineer-codex', codex: [], now })).toBeUndefined()
+  expect(codexOutDenial({ role: 'engineer-codex', codex: week(99, String((now - 3_600_000) / 1000)), now })).toBeUndefined()
+  expect(codexOutDenial({ role: 'engineer-codex', codex: week(99, String((now + 3_600_000) / 1000)), now })).toContain('resets in 1h 0m')
+  expect(codexOutDenial({ role: 'engineer', codex: week(99), now })).toBeUndefined()
+  expect(codexOutDenial({ role: 'engineer-codex', codex: [], now, limitAt: now - 60_000 })).toContain('just stopped on Codex')
+  expect(codexOutDenial({ role: 'engineer-codex', codex: [], now, limitAt: now - 31 * 60_000 })).toBeUndefined()
+  expect(LIMIT_TEXT.test("Status: blocked. codex exit 1. You've hit your usage limit. Try again at 6:47 AM.")).toBe(true)
+  expect(LIMIT_TEXT.test('Status: done. Added the usage limit pause.')).toBe(false)
 })
 
 test('reports to every Switchboard window, whatever folder it has open', () => {
@@ -182,6 +210,30 @@ test('an inbox message becomes this chat\'s next prompt and tells every window, 
   await deliver($, [{ id: 'i1', kind: 'prompt', text: 'run the tests' }])
   expect(prompts).toEqual(['run the tests'])
   expect(posts.filter(p => p.includes('"kind":"prompted"') && p.includes('"sessionId":"chat-1"')).length).toBe(2)
+})
+
+test('a stop notice queued mid-turn shows on the lead\'s next tool call, once', async () => {
+  const fake = {
+    prompt: { submit: async () => ({}) },
+    env: { get: async () => '/u' },
+    session: { id: async () => 'chat-stop', cwd: async () => '/u' },
+    clock: { now: async () => 9.9e12 },
+    store: { get: async () => undefined, set: async () => undefined },
+    fs: { list: async () => [], read: async () => '' },
+    http: { fetch: async () => ({ status: 204, ok: true }) },
+  } as unknown as EngineInterface
+  const stop = 'Switchboard stopped background job "tests": no new output for 30 min (npm test). If it is still needed, rerun it with a timeout.'
+  await deliver(fake, [{ id: 'p1', kind: 'prompt', text: 'run the tests' }, { id: 'p2', kind: 'prompt', text: stop }])
+  const handlers = new Map<string, (...a: unknown[]) => Promise<unknown>>()
+  register(((name: string, a: unknown, b: unknown) => { handlers.set(name, (b ?? a) as never); return { catch: () => undefined } }) as never)
+  const call = async (e: object) => JSON.stringify(await handlers.get('tool.call')!(fake, e, async () => ({ result: {} })))
+  // A subagent's call does not take it: the lead owns the job.
+  expect(await call({ tool: 'Bash', command: 'ls', agentId: 'a1' })).not.toContain('Switchboard stopped')
+  const next = await call({ tool: 'Bash', command: 'git status' })
+  expect(next).toContain('Switchboard stopped background job')
+  expect(next).toContain('needs no second action')
+  expect(next).not.toContain('run the tests')
+  expect(await call({ tool: 'Bash', command: 'git status' })).not.toContain('Switchboard stopped')
 })
 
 test('reads the OpenRouter balance wherever it is printed', () => {

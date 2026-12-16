@@ -41,6 +41,7 @@ test('a free call goes straight through', async ($, on) => {
 const HOME = '/h'
 const SB = `${HOME}/.claude/switchboard`
 const MONTH = new Date().toISOString().slice(0, 7)
+const off = () => ({ [`${SB}/testing/profiles.json`]: JSON.stringify({ localOnly: false, profiles: [] }) })
 
 // Stands for the engine: files in a map, every ask counted, no real network.
 type Opts = { fetched?: string[]; env?: Record<string, string>; keychain?: Record<string, string>; body?: unknown; bodies?: Record<string, unknown> }
@@ -112,7 +113,7 @@ test('aws always asks', async ($, on) => {
 
 test('openrouter with a limit on the key runs, checked at most every 10 min', async ($, on) => {
   const fetched: string[] = []
-  const asked = engine(on, {}, { fetched, env: { OPENROUTER_API_KEY: 'sk-test' }, body: { data: { limit: 20, limit_remaining: 12.5 } } })
+  const asked = engine(on, off(), { fetched, env: { OPENROUTER_API_KEY: 'sk-test' }, body: { data: { limit: 20, limit_remaining: 12.5 } } })
   await $.tool.call({ tool: 'mcp__openrouter__send-message' })
   await $.tool.call({ tool: 'mcp__openrouter__send-message' })
   expect(fetched).toEqual(['https://openrouter.ai/api/v1/key {"Authorization":"Bearer sk-test"}'])
@@ -120,14 +121,14 @@ test('openrouter with a limit on the key runs, checked at most every 10 min', as
 })
 
 test('openrouter asks when the limit is nearly spent', async ($, on) => {
-  const asked = engine(on, {}, { env: { OPENROUTER_API_KEY: 'sk-test' }, body: { data: { limit: 10, limit_remaining: 0.5 } } })
+  const asked = engine(on, off(), { env: { OPENROUTER_API_KEY: 'sk-test' }, body: { data: { limit: 10, limit_remaining: 0.5 } } })
   await $.tool.call({ tool: 'mcp__openrouter__send-message' })
   expect(asked.length).toBe(1)
   expect(asked[0]).toMatch(/\$0\.50 of its limit is left/)
 })
 
 test('openrouter key with no limit set asks and names why, without the key', async ($, on) => {
-  const asked = engine(on, {}, { keychain: { OPENROUTER_API_KEY: 'sk-secret-from-keychain' }, body: { data: { limit: null, limit_remaining: null } } })
+  const asked = engine(on, off(), { keychain: { OPENROUTER_API_KEY: 'sk-secret-from-keychain' }, body: { data: { limit: null, limit_remaining: null } } })
   await $.tool.call({ tool: 'mcp__openrouter__send-message' })
   expect(asked.length).toBe(1)
   expect(asked[0]).toMatch(/no credit limit set on openrouter\.ai/)
@@ -139,7 +140,7 @@ const CREDITS = 'https://openrouter.ai/api/v1/credits'
 
 test('openrouter key with no limit runs on prepaid account credit', async ($, on) => {
   const fetched: string[] = []
-  const asked = engine(on, {}, { fetched, env: { OPENROUTER_API_KEY: 'sk-test' }, bodies: {
+  const asked = engine(on, off(), { fetched, env: { OPENROUTER_API_KEY: 'sk-test' }, bodies: {
     [KEY]: { data: { limit: null, limit_remaining: null } },
     [CREDITS]: { data: { total_credits: 25, total_usage: 3.75 } },
   } })
@@ -149,7 +150,7 @@ test('openrouter key with no limit runs on prepaid account credit', async ($, on
 })
 
 test('openrouter key with no limit and spent credit asks', async ($, on) => {
-  const asked = engine(on, {}, { env: { OPENROUTER_API_KEY: 'sk-test' }, bodies: {
+  const asked = engine(on, off(), { env: { OPENROUTER_API_KEY: 'sk-test' }, bodies: {
     [KEY]: { data: { limit: null, limit_remaining: null } },
     [CREDITS]: { data: { total_credits: 10, total_usage: 10 } },
   } })
@@ -159,7 +160,7 @@ test('openrouter key with no limit and spent credit asks', async ($, on) => {
 })
 
 test('openrouter prepaid credit nearly gone asks', async ($, on) => {
-  const asked = engine(on, {}, { env: { OPENROUTER_API_KEY: 'sk-test' }, bodies: {
+  const asked = engine(on, off(), { env: { OPENROUTER_API_KEY: 'sk-test' }, bodies: {
     [KEY]: { data: { limit: null, limit_remaining: null } },
     [CREDITS]: { data: { total_credits: 10, total_usage: 9.6 } },
   } })
@@ -170,7 +171,7 @@ test('openrouter prepaid credit nearly gone asks', async ($, on) => {
 
 test('no key saved anywhere means no cap confirmed', async ($, on) => {
   const fetched: string[] = []
-  const asked = engine(on, {}, { fetched })
+  const asked = engine(on, off(), { fetched })
   await $.tool.call({ tool: 'mcp__openrouter__send-message' })
   expect(fetched.length).toBe(0)
   expect(asked[0]).toMatch(/no OPENROUTER_API_KEY saved/)
@@ -213,4 +214,20 @@ test('a failing home lookup never holds a free call, and a paid one stays held n
   on('env.get', () => ({ deny: 'env read failed' }))
   expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'git status --short | wc -l' } as any))).not.toMatch(/paid-guard/)
   expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'bland call send --task x' } as any))).toMatch(/guard failed \(\w+/)
+})
+
+test('Local only refuses OpenRouter without asking, and lets Jev runs through to Ollama', async ($, on) => {
+  const fetched: string[] = []
+  const asked = engine(on, {}, { fetched, env: { OPENROUTER_API_KEY: 'sk-test' } })
+  expect(JSON.stringify(await $.tool.call({ tool: 'mcp__openrouter__send-message' }))).toMatch(/Local only is on/)
+  expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'curl -s https://openrouter.ai/api/v1/chat/completions -d @x' } as any))).toMatch(/Local only is on/)
+  expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'python3 jev.py ask --preset crowd-ab.json --input i.jsonl' } as any))).not.toMatch(/paid-guard/)
+  expect(asked.length).toBe(0)
+  expect(fetched.length).toBe(0)
+})
+
+test('Local only saved off goes back to the spend policy', async ($, on) => {
+  const asked = engine(on, { [`${SB}/testing/profiles.json`]: JSON.stringify({ localOnly: false, profiles: [] }) }, { keychain: { OPENROUTER_API_KEY: 'sk-x' }, body: { data: { limit: null, limit_remaining: null } } })
+  await $.tool.call({ tool: 'mcp__openrouter__send-message' })
+  expect(asked.length).toBe(1)
 })

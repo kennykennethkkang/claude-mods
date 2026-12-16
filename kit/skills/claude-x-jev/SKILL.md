@@ -119,4 +119,6 @@ Claude x Jev loaded.
 - If it is configured, say which model is pinned, then ask what to sort, check, score, gate, or verify.
 
 Every Jev call goes through `scripts/jev.py`. Never send Jev to the chat endpoint; it is a decisions model and will return HTTP 400.
+
+**Local only:** while Switchboard Lab's Local models only switch is on (the default; `"localOnly": false` in `~/.claude/switchboard/testing/profiles.json` turns it off), jev.py sends every question to a local Ollama model (`JEV_LOCAL_MODEL`, default qwen3:4b-instruct-2507-q4_K_M) and never to OpenRouter. Presets, items and result rows keep the same shape: probabilities come from the model's token logprobs, cost is 0, runs go one at a time. `status` checks Ollama instead of credits, and `gate` leaves the normal permission prompt in place. A small local model is not Jev: check a new preset's sure labels against a few real items before trusting them. `python3 scripts/jev_test.py` tests the local path.
 </greeting>

@@ -8,6 +8,11 @@ Jev is a decision model from TypeSafe, served through the OpenRouter Decisions A
     POST https://openrouter.ai/api/alpha/decisions
 It is NOT a chat model. Sending it to /chat/completions returns HTTP 400.
 
+Local only (Switchboard Lab switch, on unless ~/.claude/switchboard/testing/profiles.json has "localOnly": false):
+every question goes to a local Ollama model instead (JEV_LOCAL_MODEL, default qwen3 4b) and no call reaches
+OpenRouter. Answers keep Jev's shape: the probabilities come from the model's token logprobs, cost is 0,
+and gate leaves the normal permission prompt in place.
+
 Subcommands
     status                    key present, credits, model uptime
     presets                   list presets found on this machine
@@ -22,9 +27,11 @@ Subcommands
 Every run prints a one-line summary to stderr: items, wall time, mean latency, cost.
 """
 import argparse
+import atexit
 import csv
 import io
 import json
+import math
 import os
 import socket
 import subprocess
@@ -34,6 +41,11 @@ import urllib.error
 import urllib.request
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
 
 # IPv4 first: where IPv6 resolves but does not route (phone hotspot, 2026-12-07), urllib waited the
 # full timeout on each IPv6 address, so every Decisions call took 120 s instead of 0.3 s
@@ -46,6 +58,33 @@ ENDPOINTS_URL = "https://openrouter.ai/api/v1/models/typesafe/jev-1.13/endpoints
 DEFAULT_MODEL = "typesafe/jev-1.13"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_ROOT = os.path.dirname(HERE)
+def _real_home():
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError):  # Windows has no pwd
+        return os.path.expanduser("~")
+
+
+# the user record, not HOME or another env var: paid-guard lets jev.py runs through on this file's word,
+# so a command must not point it at a file of its own
+TESTING = os.path.join(_real_home(), ".claude", "switchboard", "testing")
+LOCAL_URL = os.environ.get("JEV_LOCAL_URL", "http://127.0.0.1:11434")
+LOCAL_MODEL = os.environ.get("JEV_LOCAL_MODEL", "qwen3:4b-instruct-2507-q4_K_M")
+LOCAL_CTX = 8192  # 16 GB Mac: half the KV cache of 16k, and a crowd-ab item is about 1.5k tokens
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+
+def local_only(testing=TESTING):
+    """Switchboard Lab's "local models only" switch; on unless the Lab saved it off."""
+    try:
+        with open(os.path.join(testing, "profiles.json"), encoding="utf-8") as fh:
+            return json.load(fh).get("localOnly") is not False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+LOCAL = local_only()
 
 
 # ----------------------------------------------------------------------------
@@ -233,15 +272,155 @@ def get_json(url, key, timeout=20):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def local_options(spec):
+    if spec.get("type") == "score":
+        return [str(c) for c in spec["criteria"]]
+    if spec.get("type") == "choice":
+        return [str(c) for c in spec["criteria"].values()]
+    return ["Yes.", "No."]
+
+
+def local_prompt(questions):
+    """Every question with lettered answers; the same for every item, so Ollama keeps it cached."""
+    lines = ["You judge the item the user sends. A name in backticks is one of its fields.",
+             "Reply with one letter per question, in order, separated by spaces, and nothing else.", ""]
+    for i, spec in enumerate(questions.values(), 1):
+        lines.append("%d. %s" % (i, spec.get("instructions", "")))
+        lines += ["   %s) %s" % (l, o) for l, o in zip(LETTERS, local_options(spec))]
+    return "\n".join(lines)
+
+
+def local_state(state):
+    # longest field first: an option text shared by many items stays in Ollama's prefix cache
+    keys = sorted(state, key=lambda k: -len(str(state[k])))
+    return "\n\n".join("`%s`:\n%s" % (k, state[k] if isinstance(state[k], str) else json.dumps(state[k])) for k in keys)
+
+
+def local_answers(logprobs, questions):
+    """Jev-shaped answers from the letter tokens: each answer's probabilities are its top logprobs over the valid letters."""
+    answers, toks = {}, iter(logprobs)
+    clean = lambda t: t.strip(" \t\n.,:;()\"'").lower()
+    for q, spec in questions.items():
+        valid = LETTERS[:len(local_options(spec))]
+        tok = next((t for t in toks if len(clean(t.get("token", ""))) == 1 and clean(t["token"]) in valid), None)
+        if tok is None:
+            raise RuntimeError("local model gave no answer for %s" % q)
+        p = dict.fromkeys(valid, 0.0)
+        for alt in tok.get("top_logprobs") or [tok]:
+            if clean(alt.get("token", "")) in p and len(clean(alt["token"])) == 1:
+                p[clean(alt["token"])] += math.exp(alt["logprob"])
+        total = sum(p.values()) or 1.0
+        p = [p[l] / total for l in valid]
+        best = max(range(len(p)), key=p.__getitem__)
+        if spec.get("type") == "score":
+            answers[q] = {"type": "score", "score": round(sum(i * x for i, x in enumerate(p)), 4), "confidence": round(p[best], 4),
+                          "probabilities": {str(i): round(x, 4) for i, x in enumerate(p)},
+                          "legend": {str(i): c for i, c in enumerate(spec["criteria"])}}
+        elif spec.get("type") == "choice":
+            keys = list(spec["criteria"])
+            answers[q] = {"type": "choice", "choice": keys[best], "confidence": round(p[best], 4),
+                          "probabilities": {k: round(x, 4) for k, x in zip(keys, p)}}
+        else:
+            answers[q] = {"type": "noul", "noul": round(p[0], 4)}
+    return answers
+
+
+def local_decide(state, questions, timeout):
+    body = {"model": LOCAL_MODEL, "stream": False, "logprobs": True, "top_logprobs": 20,
+            "options": {"temperature": 0, "num_predict": 3 * len(questions) + 8, "num_ctx": LOCAL_CTX},
+            "messages": [{"role": "system", "content": local_prompt(questions)}, {"role": "user", "content": local_state(state)}]}
+    out = post_json(LOCAL_URL + "/api/chat", body, "", timeout)
+    return {"answers": local_answers(out.get("logprobs") or [], questions), "usage": {"cost": 0}}
+
+
+# Ollama keeps one model loaded here (MAX_LOADED_MODELS=1), so a job on another model swaps it on every call.
+# Each job holds <pid>.json (model, job) in this folder; MiroFish's sb-pilot.py uses the same functions.
+QUEUE = os.path.join(_real_home(), ".claude", "switchboard", "ollama-queue")
+
+
+def pid_alive(pid):
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def queue_holders(folder):
+    """Live holders other than this process; drops files whose pid is gone."""
+    live = []
+    for name in os.listdir(folder):
+        if not name.endswith(".json") or name == "%d.json" % os.getpid():
+            continue
+        path = os.path.join(folder, name)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                h = json.load(fh)
+            alive = pid_alive(int(h["pid"]))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            alive = False
+        if alive:
+            live.append(h)
+        else:
+            release_slot(path)
+    return live
+
+
+def release_slot(path):
+    try:
+        if path:
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def ollama_slot(model, job, folder=QUEUE, pause=5, say=None, sleep=time.sleep):
+    """Waits while a live job holds Ollama with another model, then holds it for this one until release or exit."""
+    if fcntl is None:  # shortcut: no queue on Windows (os.kill(pid, 0) ends the process there), add one if Ollama jobs run there
+        return None
+    say = say or (lambda m: sys.stderr.write("[jev] " + m + "\n"))
+    os.makedirs(folder, exist_ok=True)
+    mine = os.path.join(folder, "%d.json" % os.getpid())
+    told = 0
+    while True:
+        with open(os.path.join(folder, "queue.lock"), "a") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            busy = [h for h in queue_holders(folder) if h.get("model") != model]
+            if not busy:
+                with open(mine, "w", encoding="utf-8") as fh:
+                    json.dump({"pid": os.getpid(), "model": model, "job": job, "at": int(time.time())}, fh)
+                atexit.register(release_slot, mine)
+                return mine
+        if time.time() - told >= 60:
+            say("waiting for Ollama: %s (pid %s) is running %s; %s starts when it ends" % (busy[0].get("job"), busy[0]["pid"], busy[0].get("model"), job))
+            told = time.time()
+        sleep(pause)
+
+
+def local_ready():
+    """Dies unless Ollama answers and has the local model, then waits its turn in the Ollama queue."""
+    try:
+        names = [m.get("name") for m in get_json(LOCAL_URL + "/api/tags", "", timeout=10).get("models", [])]
+    except Exception as e:
+        die("Local only is on (Switchboard Lab), but Ollama does not answer at %s (%s). Start it (brew services start ollama) or turn Local only off in Lab." % (LOCAL_URL, e))
+    if LOCAL_MODEL not in names and LOCAL_MODEL + ":latest" not in names:
+        die("Local only is on (Switchboard Lab), but Ollama has no %s. Run: ollama pull %s" % (LOCAL_MODEL, LOCAL_MODEL))
+    ollama_slot(LOCAL_MODEL, "Jev " + (sys.argv[1] if len(sys.argv) > 1 else ""))
+
+
 def decide(state, questions, model, key, timeout=60, retries=4):
-    """One Decisions request. Retries on 429 / 5xx / network. Raises on 4xx."""
+    """One Decisions request, or one local model call when Local only is on. Retries on 429 / 5xx / network. Raises on 4xx."""
     body = {"model": model, "state": state, "questions": questions}
     delay = 1.0
     last = None
     for attempt in range(retries + 1):
         try:
             t0 = time.time()
-            out = post_json(API_URL, body, key, timeout)
+            out = local_decide(state, questions, timeout) if LOCAL else post_json(API_URL, body, key, timeout)
             out["_latency_s"] = round(time.time() - t0, 3)
             return out
         except urllib.error.HTTPError as e:
@@ -343,6 +522,16 @@ def is_sure(flat, questions, thresholds, default_threshold):
 # Subcommands
 # ----------------------------------------------------------------------------
 def cmd_status(args):
+    if LOCAL:
+        print("mode:       local only (Switchboard Lab), no OpenRouter calls")
+        local_ready()
+        t0 = time.time()
+        try:
+            r = decide({"text": "ping"}, {"ok": {"type": "noul", "instructions": "Is `text` the word ping?"}}, LOCAL_MODEL, "")
+            print("live call:  ok  (%.0f ms, %s at %s, answer %.2f)" % ((time.time() - t0) * 1000, LOCAL_MODEL, LOCAL_URL, r["answers"]["ok"]["noul"]))
+        except Exception as e:
+            die("local call failed: %s" % e)
+        return
     key = api_key()
     print("key:        present (OPENROUTER_API_KEY)")
     try:
@@ -451,12 +640,14 @@ def cmd_lint(args):
 
 
 def run_items(preset, items, args):
-    key = api_key()
+    if LOCAL:
+        local_ready()
+    key = "" if LOCAL else api_key()
     errors, _ = lint_preset(preset)
     if errors:
         die("preset has errors, run `jev.py lint --preset %s` first:\n  " % args.preset + "\n  ".join(errors))
     questions = preset["questions"]
-    model = args.model or preset["model"]
+    model = LOCAL_MODEL if LOCAL else args.model or preset["model"]
     display = preset.get("display_fields") or []
     results = [None] * len(items)
     T0 = time.time()
@@ -483,8 +674,11 @@ def run_items(preset, items, args):
         return idx, row
 
     live = None if args.dry_run else live_start(args.cmd, preset, len(items), model)
-    with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as ex:
-        for fut in as_completed([ex.submit(one, i) for i in range(len(items))]):
+    order = range(len(items))
+    if LOCAL:  # one at a time, items sharing a long field back to back so Ollama reuses their prefix
+        order = sorted(order, key=lambda i: local_state(build_state(items[i], preset, args.max_chars)))
+    with ThreadPoolExecutor(max_workers=1 if LOCAL else max(1, args.concurrency)) as ex:
+        for fut in as_completed([ex.submit(one, i) for i in order]):
             idx, row = fut.result()
             results[idx] = row
             live_write(live, dict(live_row(row, display), t="d", at=int(time.time() * 1000)))
@@ -579,6 +773,9 @@ def cmd_gate(args):
     """
     preset = load_preset(args.preset)
     hook_mode = args.hook
+    if LOCAL:  # a small local model is no judge for auto-approving tool calls
+        sys.stderr.write("[jev gate] Local only is on (Switchboard Lab); leaving the normal permission prompt in place\n")
+        sys.exit(0 if hook_mode else 2)
     if hook_mode and not env_key():
         sys.stderr.write("[jev gate] OPENROUTER_API_KEY not set; leaving the normal permission prompt in place\n")
         sys.exit(0)
