@@ -2032,6 +2032,8 @@ test('a fresh chat takes over the goal of the chat that handed off to it', async
   const files: Record<string, string> = { '/proj/.switchboard/goals/abcd1234-old.md': 'Check: `make check`' }
   const $ = {
     session: { id: async () => 'new-id', cwd: async () => '/proj/web', root: async () => '/proj' },
+    clock: { now: async () => 0 },
+    env: { get: async () => '/u' },
     fs: {
       list: async () => [{ name: 'abcd1234-old.md', kind: 'file' }, { name: 'zzzz.md', kind: 'file' }],
       read: async (p: string) => { if (p in files) return files[p]; throw new Error('missing') },
