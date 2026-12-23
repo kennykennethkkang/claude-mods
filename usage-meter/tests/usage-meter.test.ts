@@ -1144,6 +1144,107 @@ test('near full, the chat first wraps up; the handoff waits until no subagent or
   expect(notes.join('')).toContain('- wait first: no leaks')
 })
 
+test('near full, an approved chat gets no pause and no fresh chat; an unfinished one still does', async ($, on) => {
+  const posts: string[] = []
+  const prompts: string[] = []
+  let tokens = 152_000
+  on('env.get', () => ({ value: '/u' }))
+  on('session.id', () => ({ value: 'chat-approved-1' }))
+  on('session.cwd', () => ({ value: '/u/Armasu' }))
+  on('session.root', () => ({ value: '/u/Armasu' }))
+  on('session.usage', () => ({ value: { context: { tokens, breakdown: { autoCompactThreshold: 167_000 } }, rateLimits: [], startedAt: 0 } }))
+  on('clock.now', () => ({ value: 9.94e12 }))
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '' } }))
+  on('fs.list', (_, e) => ({ value: String(e.path).includes('plans') ? [] : [{ name: 'a-1.json', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] }))
+  on('fs.read', (_, e) => ({ value: String(e.path).endsWith('a-1.json') ? JSON.stringify({ port: 7, workspace: '/u/Armasu', hubToken: 't' }) : '' }))
+  on('fs.write', () => ({ value: undefined }))
+  on('http.fetch', (_, e) => { posts.push(String(e.init?.body ?? '')); return { value: { status: 200, ok: true, headers: {}, text: String(e.url).includes('/hub/keep') ? '{"onFull":"fresh"}' : '' } } })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => { prompts.push(e.text); return { text: e.text } })
+  on('turn.complete', () => ({ text: '' }))
+  storeOn(on as never)
+  on('tool.call', (_, e) => ({ result: e.tool === 'TaskCreate' ? { task: { id: 't1', subject: 'Fix it' } } : {} }))
+  const end = (answer: string) => $.turn.complete({ answer, durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
+  const handedOff = () => posts.some(p => p.includes('"kind":"handoff"'))
+  const FINAL = 'Done.\n\nCommit message (claude-mods):\n```\nfeat: x\n```'
+  await end(FINAL)
+  await end(FINAL)
+  tokens = 165_000
+  await end(FINAL)
+  expect(prompts).toEqual([])
+  expect(handedOff()).toBe(false)
+  // Open work: the commit block alone does not make it finished.
+  tokens = 152_000
+  await $.tool.call({ tool: 'TaskCreate', subject: 'Fix it' } as never)
+  await end(FINAL)
+  expect(prompts.length).toBe(1)
+  expect(prompts[0]).toMatch(/clean pause/i)
+  await $.tool.call({ tool: 'TaskUpdate', taskId: 't1', status: 'completed' } as never)
+  // The pause came mid close-out: the final answer still ends it here.
+  await end(FINAL)
+  expect(handedOff()).toBe(false)
+  await end('More to do.')
+  expect(handedOff()).toBe(true)
+})
+
+// What Claude Code answers when the question closes unanswered, and when a hook refuses it.
+const CLOSED = { result: {}, isError: true, text: "<tool_use_error>The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.</tool_use_error>" }
+const REFUSED = { result: {}, isError: true, text: '<tool_use_error>Permission denied for AskUserQuestion: PreToolUse:AskUserQuestion hook error: Run the aar skill first.</tool_use_error>' }
+const APPROVE = 'Approve this chat as finished?'
+const APPROVE_CASES: Array<{ name: string; ask?: string; ran?: unknown; then?: 'task' | 'typed' | 'other-ask' | 'shell' | 'agent'; paused: boolean }> = [
+  { name: 'closed', ran: CLOSED, paused: false },
+  { name: 'sent-back', ran: { result: { answers: { [APPROVE]: 'Send back' } } }, paused: true },
+  { name: 'refused', ran: REFUSED, paused: true },
+  { name: 'other-question', ask: 'Which color?', ran: CLOSED, paused: true },
+  { name: 'open-task', ran: CLOSED, then: 'task', paused: true },
+  { name: 'typed-after', ran: CLOSED, then: 'typed', paused: true },
+  { name: 'asked-again', ran: CLOSED, then: 'other-ask', paused: true },
+  { name: 'shell-runs', ran: CLOSED, then: 'shell', paused: true },
+  { name: 'agent-runs', ran: CLOSED, then: 'agent', paused: true },
+]
+for (const c of APPROVE_CASES) {
+  test(`near full, an unanswered Approve question: ${c.name} ${c.paused ? 'still pauses' : 'gets no pause and no fresh chat'}`, async ($, on) => {
+    const o = { prompts: [] as string[], posts: [] as string[], notes: [] as string[] }
+    let tokens = 152_000
+    pauseRig(on as never, `chat-approve-${c.name}`, { ...o, tokens: () => tokens, keep: () => ({ status: 200, text: '{"onFull":"fresh"}' }), agents: () => (c.then === 'agent' ? [{ id: 'e1', type: 'qa', description: 'x', status: 'running' }] : []) })
+    on('tool.call', (_, e) => (e.tool === 'TaskCreate' ? { result: { task: { id: 't1', subject: 'Fix it' } } } : e.tool === 'Bash' ? { result: { backgroundTaskId: 'b1' } } : c.ran) as never)
+    const ask = (question: string) => $.tool.call({ tool: 'AskUserQuestion', questions: [{ question, header: 'Q', options: [] }] } as never)
+    const pauses = () => o.prompts.filter(p => /clean pause/i.test(p)).length
+    const end = () => $.turn.complete({ answer: 'Only your approval is missing.', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
+    await ask(c.ask ?? APPROVE)
+    if (c.then === 'task') await $.tool.call({ tool: 'TaskCreate', subject: 'Fix it' } as never)
+    if (c.then === 'typed') await $.prompt.submit({ text: 'Also fix the header' } as never)
+    if (c.then === 'other-ask') await ask('Which color?')
+    if (c.then === 'shell') await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as never)
+    await end()
+    expect(pauses()).toBe(c.paused ? 1 : 0)
+    if (c.paused) return
+    tokens = 165_000
+    await end()
+    expect(pauses()).toBe(0)
+    expect(o.posts.some(p => p.includes('"kind":"handoff"'))).toBe(false)
+  })
+}
+
+test('an Approve question still on screen when the turn ends holds the pause and is saved for a reload', async ($, on) => {
+  const o = { prompts: [] as string[], posts: [] as string[], notes: [] as string[] }
+  const kept = pauseRig(on as never, 'chat-approve-open', { ...o, tokens: () => 152_000, keep: () => ({ status: 200, text: '{"onFull":"fresh"}' }) })
+  let answer: (r: unknown) => void = () => {}
+  on('tool.call', () => new Promise(r => { answer = r }) as never)
+  const end = () => $.turn.complete({ answer: 'Waiting.', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
+  const asked = $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: APPROVE, header: 'Approve', options: [] }] } as never)
+  const saved = () => (kept.get('feeds') as Record<string, { approval?: boolean }> | undefined)?.['chat-approve-open']?.approval
+  for (let i = 0; i < 50 && !saved(); i++) await new Promise(r => setTimeout(r, 2))
+  expect(saved()).toBe(true)
+  await end()
+  expect(o.prompts).toEqual([])
+  answer({ result: { answers: { [APPROVE]: 'Send back' } } })
+  await asked
+  await end()
+  expect(o.prompts.length).toBe(1)
+})
+
 test('at the hard limit the handoff goes anyway and lists what still runs', async ($, on) => {
   const posts: string[] = []
   const notes: string[] = []
@@ -1235,8 +1336,8 @@ function pauseRig(on: (op: never, fn: never) => void, id: string, o: { tokens: (
   h('session.usage', () => ({ value: { context: { tokens: o.tokens(), breakdown: { autoCompactThreshold: 167_000 } }, rateLimits: [], startedAt: 0 } }))
   h('clock.now', () => ({ value: o.now?.() ?? 9.95e12 }))
   h('agent.list', () => ({ value: o.agents?.() ?? [] }))
-  // tail -c N on the chat's transcript: its last N characters.
-  h('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'tail' && e.argv[3] === `/u/.claude/projects/-u-Armasu/${id}.jsonl` ? (o.transcript ?? '').slice(-Number(e.argv[2])) : '', stderr: '' } }))
+  // grep -F TEXT on the chat's transcript: its lines holding that text.
+  h('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'grep' && e.argv[3] === `/u/.claude/projects/-u-Armasu/${id}.jsonl` ? (o.transcript ?? '').split('\n').filter(l => l.includes(e.argv[2])).join('\n') : '', stderr: '' } }))
   h('fs.list', (_, e) => ({ value: String(e.path).includes('plans') ? [] : [{ name: 'a-1.json', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] }))
   h('fs.read', (_, e) => ({ value: String(e.path).endsWith('a-1.json') ? JSON.stringify({ port: 7, workspace: '/u/Armasu', hubToken: 't' }) : '' }))
   h('fs.write', (_, e) => { o.notes.push(String(e.text)); return { value: undefined } })
@@ -1249,7 +1350,7 @@ function pauseRig(on: (op: never, fn: never) => void, id: string, o: { tokens: (
   h('prompt.submit', (_, e) => { o.prompts.push(String(e.text)); return { text: e.text } })
   h('turn.complete', () => ({ text: '' }))
   h('agent.spawn', (_, e) => ({ model: e.model ?? 'opus' }))
-  storeOn(on as never, o.store)
+  return storeOn(on as never, o.store)
 }
 
 test('a pause ends when the window says compact, or the context drops after a compaction', async ($, on) => {
@@ -1300,19 +1401,22 @@ test('a shell left after the wrap-up gets one follow-up, then the handoff lists 
   expect(o.notes.join('')).toContain('- shell dev1: npm run dev')
 })
 
-const absorbedFor = (id: string) => JSON.stringify({ type: 'queue-operation', operation: 'remove', content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`, reason: 'absorbed_mid_turn' })
+const absorbedFor = (id: string, reason = 'absorbed_mid_turn') => JSON.stringify({ type: 'queue-operation', operation: 'remove', content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>`, reason })
 
-test('only the transcript tail is scanned for absorbed notices: one further back is missed', async ($, on) => {
+test('a shell ends on its notice however far back, also one delivered to the subagent that started it', async ($, on) => {
   const o = { prompts: [] as string[], posts: [] as string[], notes: [] as string[] }
-  const transcript = `${absorbedFor('old1')}\n${'x'.repeat(2_100_000)}\n${absorbedFor('new1')}\n`
+  const transcript = `${absorbedFor('old1', 'delivered_to_agent')}\n${'x'.repeat(2_100_000)}\n${absorbedFor('new1')}\n`
   pauseRig(on as never, 'chat-absorb-2', { ...o, transcript, tokens: () => 152_000, keep: () => ({ status: 200, text: '{"onFull":"fresh"}' }) })
   let id = 'old1'
   on('tool.call', () => ({ result: { backgroundTaskId: id } }))
   await $.tool.call({ tool: 'Bash', command: 'npm test', run_in_background: true } as never)
   id = 'new1'
   await $.tool.call({ tool: 'Bash', command: 'npm run build', run_in_background: true } as never)
+  id = 'live1'
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as never)
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
-  expect(o.prompts[0]).toContain('old1')
+  expect(o.prompts[0]).toContain('live1')
+  expect(o.prompts[0].includes('old1')).toBe(false)
   expect(o.prompts[0].includes('new1')).toBe(false)
 })
 
@@ -1965,6 +2069,20 @@ test('a cost or hours cap lets the stop through as not a success', async () => {
   const h = indDouble({ id: 'b3', flags: { b3: { onAt: 1, maxHours: 1 } } })
   expect(await indefiniteStop(h.$, 'r')).toBeUndefined()
   expect(doneOf(h.s.posts)[0].reason).toBe('budget reached (not a success)')
+})
+
+test('autopilot wraps up with under 15 minutes left instead of starting a round', async () => {
+  const stopWith = async (id: string, maxHours: number, minutesLeft: number) => {
+    const flags: Record<string, unknown> = {}
+    const { $, s } = indDouble({ id, flags })
+    flags[id] = { onAt: s.now - maxHours * 3_600_000 + minutesLeft * 60_000, autopilot: true, maxHours }
+    return indefiniteStop($, 'round done')
+  }
+  expect(await stopWith('t1', 3, 14)).toMatch(/^Autopilot is stopping \(time is up\)/)
+  expect(await stopWith('t2', 3, 16)).toMatch(/^Autopilot is on \(round 1, 0\.3 h left\)/)
+  // Switchboard's start prompt already sent round 1, so a short cap only wraps here
+  expect(await stopWith('t3', 0.25, 14)).toMatch(/^Autopilot is stopping \(time is up\)/)
+  expect(await stopWith('t4', 0.4, 20)).toMatch(/^Autopilot is on \(round 1/)
 })
 
 test('a failing gate at the cap still stops, and the gate wins when it passes', async () => {
