@@ -130,6 +130,17 @@ test('a hung agent run is stopped at its timeout, children too', { timeout: 40e3
   assert.ok(await until(() => !h.pids().some(alive)))
 })
 
+test('children started while the stop is running are stopped too', { timeout: 40e3, skip: process.platform === 'win32' }, async t => {
+  const h = hung(root => `exec perl -e '$SIG{CHLD} = "IGNORE"; open F, ">>", "${root}/pids"; for (;;) { if (!fork) { setpgrp(0, 0); syswrite F, "$$ "; exec "sleep", "300" } select undef, undef, undef, 0.05 }'\n`)
+  const PATH = process.env.PATH
+  process.env.PATH = h.env.PATH
+  t.after(() => { process.env.PATH = PATH; for (const p of h.pids()) try { process.kill(p, 'SIGKILL') } catch {} })
+  await claude(['-p', 'x'], h.root, 6000)
+  assert.ok(h.pids().length > 5)
+  await until(() => !h.pids().some(alive))
+  assert.deepEqual(h.pids().filter(alive), [])
+})
+
 // the bench on one stand-in task, as its own process
 const bench = h => {
   fs.writeFileSync(path.join(h.root, 'tasks/t1/TASK.md'), 'x')

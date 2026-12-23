@@ -4,7 +4,7 @@ import type { EngineInterface, SessionContextBreakdown } from 'claude-code'
 import { budgetDenial, pausedDenial } from '../hooks/company.ts'
 import { creditsIn, deliver, dietOf, jevRun, ownerOf, poll } from '../hooks/feed.ts'
 import { branchFor } from '../hooks/branch-name.ts'
-import { endsAsking, handoffDenial, maybeHandoff, nearFull, notePlan, noteTasks, restoreFeed } from '../hooks/handoff.ts'
+import { branchOf, endsAsking, handoffDenial, keepError, maybeHandoff, nearFull, notePlan, noteTasks, pausePrompt, restoreFeed } from '../hooks/handoff.ts'
 import { ensureOpenTasks, handoffNote, summaryOf } from '../hooks/handoff-note.ts'
 import { discover, homeOf, norm, targetsOf } from '../hooks/hub.ts'
 import { carryGoal, gateShell, indefiniteAsk, indefiniteDenial, indefiniteOn, indefiniteStop } from '../hooks/indefinite.ts'
@@ -1051,6 +1051,63 @@ test('reads the wrap-up reply into goal, tests, decisions and next action', () =
   const s = summaryOf('Done.\nGoal: Ship the handoff\nTests: pnpm test, 40 pass\nDecisions:\n- wait for shells: they do not carry over\n- 5k budget: tokens\nNext: run qa')
   expect(s).toEqual({ goal: 'Ship the handoff', tests: 'pnpm test, 40 pass', decisions: ['wait for shells: they do not carry over', '5k budget: tokens'], next: 'run qa' })
   expect(summaryOf('no fields here')).toBeUndefined()
+})
+
+const WRAP = ['Paused.', 'Goal: Ship the pause', 'Rules:', '- never commit', 'Done:', '- parser: 12 tests pass', '', 'Not done:', '- the board: only the row is built', '**Decisions:**', '- one box: a count reads at a glance', 'Ruled out:', '- polling: too slow at 15 s', 'Files:', '* src/a.ts: the parser', '- pnpm test: the whole suite', 'Results:', '- 26 of 30 picked the box', 'Tests: pnpm test, 40 pass', 'Next: build the board'].join('\n')
+
+test('reads every list of the wrap-up, with a bold heading, a star bullet or a blank line', () => {
+  expect(summaryOf(WRAP)).toEqual({
+    goal: 'Ship the pause', tests: 'pnpm test, 40 pass', next: 'build the board', rules: ['never commit'], done: ['parser: 12 tests pass'], notDone: ['the board: only the row is built'],
+    decisions: ['one box: a count reads at a glance'], ruledOut: ['polling: too slow at 15 s'], files: ['src/a.ts: the parser', 'pnpm test: the whole suite'], results: ['26 of 30 picked the box'],
+  })
+  // An empty list, or one that says none, is no list.
+  expect(summaryOf('Goal: x\nRules:\nDone:\n- none\nNext: y')).toEqual({ goal: 'x', next: 'y' })
+})
+
+test('reads a wrap-up however the reply is laid out', () => {
+  const want = summaryOf(WRAP)
+  // The prompt quoted back first, Windows line ends, and the whole wrap-up in a code block.
+  expect(summaryOf(`${pausePrompt([])}\n\n${WRAP}`)).toEqual(want)
+  expect(summaryOf(pausePrompt([]))).toBeUndefined()
+  expect(summaryOf(WRAP.replaceAll('\n', '\r\n'))).toEqual(want)
+  expect(summaryOf(['```', WRAP, '```'].join('\n'))).toEqual(want)
+  expect(summaryOf(['```', WRAP, '```', '```yaml', 'Rules:', '- from a config file', '```'].join('\n'))).toEqual(want)
+  // Code beside the wrap-up is not part of it.
+  expect(summaryOf(`${WRAP}\n\`\`\`\nRules:\n- from a config file\n\`\`\``)).toEqual(want)
+  expect(summaryOf('## Rules:\n1. first, which\n   wraps\nA remark.\n2) second\nDone: the parser')).toEqual({ rules: ['first, which wraps', 'second'], done: ['the parser'] })
+})
+
+test('the note carries the wrap-up lists, never cut for its budget', () => {
+  const note = handoffNote({ ...FULL, ask: 'Finish it', summary: summaryOf(WRAP), changed: Array.from({ length: 300 }, (_, i) => ` M src/file-with-a-long-name-${i}.ts`) })
+  const order = ['## Goal', '## Rules from the user', '- never commit', '## State', '## Decisions', '- one box', '## Done, with its check', '- parser: 12 tests pass', '## Not done', '- the board', '## Ruled out', '- polling', '## Files and commands', '- src/a.ts: the parser', '## Results', '- 26 of 30', '## Open tasks']
+  let at = -1
+  for (const part of order) { const i = note.indexOf(part, at + 1); expect(i).toBeGreaterThan(at); at = i }
+  // A full wrap-up of 700 words stays whole; a runaway list or row does not.
+  const long = handoffNote({ ...FULL, summary: { rules: Array.from({ length: 20 }, (_, i) => `rule ${i} ${'x'.repeat(200)} end${i}.`) } })
+  for (let i = 0; i < 20; i++) expect(long).toContain(`end${i}.`)
+  const wild = handoffNote({ ...FULL, summary: { done: Array.from({ length: 20_000 }, (_, i) => `part ${i}`), decisions: ['y'.repeat(9_000)] } })
+  expect(wild).toContain('- part 19\n19980 more, see transcript')
+  expect(wild.length).toBeLessThan(9_000)
+})
+
+test('the clean pause asks for each list the note reads', () => {
+  const asked = pausePrompt([])
+  for (const k of ['Goal:', 'Rules:', 'Done:', 'Not done:', 'Decisions:', 'Ruled out:', 'Files:', 'Results:', 'Tests:', 'Next:']) expect(asked).toContain(`\n${k}`)
+})
+
+test('the same error twice is kept once, the newest last', () => {
+  expect(keepError(keepError(keepError([], 'Read: gone'), 'Bash: exit 1'), 'Read: gone')).toEqual(['Bash: exit 1', 'Read: gone'])
+  expect(['a', 'b', 'c', 'd'].reduce(keepError, [] as string[])).toEqual(['b', 'c', 'd'])
+})
+
+test('the branch comes from git, so a worktree has one too', async () => {
+  const ran: unknown[] = []
+  const run = (out: string, exitCode = 0) => ({ process: { run: async (...a: unknown[]) => { ran.push(a); return { exitCode, stdout: out, stderr: '' } } } }) as unknown as EngineInterface
+  expect(await branchOf(run('worktree-x\n'), '/w')).toBe('worktree-x')
+  expect(ran).toEqual([[['git', 'branch', '--show-current'], { cwd: '/w', timeoutMs: 5_000 }]])
+  expect(await branchOf(run('\n'), '/w')).toBeUndefined()
+  expect(await branchOf(run('', 128), '/w')).toBeUndefined()
+  expect(await branchOf({ process: { run: async () => { throw new Error('no git') } } } as unknown as EngineInterface, '/w')).toBeUndefined()
 })
 
 test('tracks background shells from start to TaskStop or their notification', () => {

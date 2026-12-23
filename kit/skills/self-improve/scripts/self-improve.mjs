@@ -63,6 +63,22 @@ export function merge(judged) {
 
 // one run flipping is judge noise (the identical rules.md "regressed" in 91% of 90 run splits); with 2+ runs an item must drop by 2
 const dropOf = t => Math.min(2, t.pass.length / (t.items || t.pass.length))
+// Mean pass-rate change per checklist item with its 95% interval, paired by item. Items of one task move together, so the real interval is somewhat wider.
+function gainOf(base, cand) {
+  const runs = t => t.pass.length / (t.items || t.pass.length)
+  const diffs = Object.keys(base).filter(id => cand[id]).flatMap(id => { const c = perItem(cand[id]); return perItem(base[id]).map((n, k) => (c[k] || 0) / runs(cand[id]) - n / runs(base[id])) })
+  const n = diffs.length
+  if (n < 3) return undefined
+  const mean = diffs.reduce((a, x) => a + x, 0) / n
+  const se = Math.sqrt(diffs.reduce((a, x) => a + (x - mean) ** 2, 0) / (n - 1) / n)
+  // no spread, nothing to say about chance
+  if (se < 1e-9) return undefined
+  // Student's t for n - 1 degrees of freedom, within 0.06 from 3 items up
+  const t = 1.96 + 2.4 / (n - 2)
+  return { mean, low: mean - t * se, high: mean + t * se, items: n }
+}
+const points = x => Math.round(100 * x)
+const gainText = g => g ? `, gain ${points(g.mean)} points (95%: ${points(g.low)} to ${points(g.high)})${g.low > 0 || !points(g.mean) ? '' : ', could be chance'}` : ''
 // side: { [taskId]: { pass: [bool], items, turns, cost } }; pass holds every run back to back, items long each
 export function decide(base, cand, margin = 0.1, minApproved = MIN_APPROVED) {
   const rate = s => { const all = Object.values(s).flatMap(t => t.pass); return all.length ? all.filter(Boolean).length / all.length : 0 }
@@ -70,14 +86,15 @@ export function decide(base, cand, margin = 0.1, minApproved = MIN_APPROVED) {
   const rb = rate(base), rc = rate(cand)
   const regressed = Object.keys(base).filter(id => cand[id] && perItem(base[id]).some((n, k) => n - (perItem(cand[id])[k] || 0) >= dropOf(base[id])))
   const approved = Object.values(cand).flatMap(t => t.pass).filter(Boolean).length
-  const out = { baseline: rb, candidate: rc, regressed, approved, baseCost: sum(base, 'cost'), candCost: sum(cand, 'cost'), baseTurns: sum(base, 'turns'), candTurns: sum(cand, 'turns') }
+  const gain = gainOf(base, cand)
+  const out = { baseline: rb, candidate: rc, gain, regressed, approved, baseCost: sum(base, 'cost'), candCost: sum(cand, 'cost'), baseTurns: sum(base, 'turns'), candTurns: sum(cand, 'turns') }
   if (Object.keys(cand).length < Object.keys(base).length) return { ...out, accept: false, why: 'candidate runs incomplete' }
   if (regressed.length) return { ...out, accept: false, why: `regressed on ${regressed.join(', ')}` }
   if (approved < minApproved) return { ...out, accept: false, why: `${approved} approved results, need ${minApproved}` }
-  if (rc >= rb + margin) return { ...out, accept: true, why: `pass rate ${pc(rb)} -> ${pc(rc)}` }
+  if (rc >= rb + margin) return { ...out, accept: true, why: `pass rate ${pc(rb)} -> ${pc(rc)}${gainText(gain)}` }
   if (rc === rb && out.candCost <= 0.85 * out.baseCost && out.candTurns <= out.baseTurns)
-    return { ...out, accept: true, why: `same pass rate, cost ${out.baseCost.toFixed(3)} -> ${out.candCost.toFixed(3)}` }
-  return { ...out, accept: false, why: `no margin: ${pc(rb)} -> ${pc(rc)} (need +${pc(margin)})` }
+    return { ...out, accept: true, why: `same pass rate, cost ${out.baseCost.toFixed(3)} -> ${out.candCost.toFixed(3)}${gainText(gain)}` }
+  return { ...out, accept: false, why: `no margin: ${pc(rb)} -> ${pc(rc)} (need +${pc(margin)})${gainText(gain)}` }
 }
 // judge reply -> pass array, or null when it is missing, malformed or the wrong length
 export function parsePass(text, n) {

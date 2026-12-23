@@ -4,7 +4,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { budgetDenial, pausedDenial, readCompany, startsToday } from './company'
 import { askHome, count, midTurnNote, ownerOf, poll, postLive, readNote, settle, start } from './feed'
-import { ASK, ASK_RULE, EDITS, ERRORS_KEPT, FRESH, KEEP, KEPT_TOOLS, OWN, RECALL, RESULTS_KEPT, afterTool, asksApproval, checkFresh, errorEntry, freshStart, handedOff, handoff, heldBack, notePlan, noteTasks, restoreFeed, saveFeed, stagesRule, unanswered, wrapUp } from './handoff'
+import { ASK, ASK_RULE, EDITS, FRESH, KEEP, KEPT_TOOLS, OWN, RECALL, RESULTS_KEPT, afterTool, asksApproval, checkFresh, errorEntry, freshStart, keepError, handedOff, handoff, heldBack, notePlan, noteTasks, restoreFeed, saveFeed, stagesRule, unanswered, wrapUp } from './handoff'
 import { POLL_MS, cwdOf, homeDir, norm, post } from './hub'
 import { carryGoal, indefiniteAsk, indefiniteDenial, indefiniteStop, noteWrap } from './indefinite'
 import { fiveHour, heldNow, holdTick, noteActive } from './limits'
@@ -206,7 +206,7 @@ export const register: Register = on => {
       noteTasks(tool, e as Record<string, unknown>, ran.result)
       noteShell(tool, e as Record<string, unknown>, ran.result, ran.text ?? '')
     }
-    if (ran.isError && ran.text) feed.errors = [...feed.errors, errorEntry(tool, ran.text)].slice(-ERRORS_KEPT)
+    if (ran.isError && ran.text) feed.errors = keepError(feed.errors, errorEntry(tool, ran.text))
     if (KEPT_TOOLS.has(tool) || (tool === 'Bash' && (e as { run_in_background?: unknown }).run_in_background === true) || ran.isError) await saveFeed($).catch(() => undefined)
     const command = (e as { command?: unknown }).command
     if (tool === 'Bash' && typeof command === 'string' && command.includes('jev.py') && ran.deny === undefined) {

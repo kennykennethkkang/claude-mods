@@ -84,12 +84,19 @@ const WIN = process.platform === 'win32'
 const live = new Map() // process -> its run folder
 function killTree(p, cwd) {
   if (WIN) { spawnSync('taskkill', ['/pid', String(p.pid), '/t', '/f']); return }
-  const rows = (spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).stdout || '').trim().split('\n').map(l => l.trim().split(/\s+/).map(Number))
-  // a background child whose shell has ended hangs under launchd or init: find it by its working folder
-  const lost = cwd ? (spawnSync('lsof', ['-a', '-d', 'cwd', '-u', String(process.getuid()), '-Fpn'], { encoding: 'utf8' }).stdout || '').split(/^p/m).filter(s => s.split('\n').some(l => l === `n${cwd}` || l.startsWith(`n${cwd}/`))).map(s => parseInt(s)).filter(id => rows.some(r => r[0] === id && r[1] === 1)) : []
-  const pids = [p.pid, ...lost]
-  for (const id of pids) pids.push(...rows.filter(r => r[1] === id).map(r => r[0]))
-  for (const id of [-p.pid, ...pids]) try { process.kill(id, 'SIGKILL') } catch {}
+  const seen = new Set()
+  // a child started after the ps read is missed by that pass, so look again until nothing new turns up
+  for (let pass = 0; pass < 5; pass++) {
+    const rows = (spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).stdout || '').trim().split('\n').map(l => l.trim().split(/\s+/).map(Number))
+    // a background child whose shell has ended hangs under launchd or init: find it by its working folder
+    const lost = cwd ? (spawnSync('lsof', ['-a', '-d', 'cwd', '-u', String(process.getuid()), '-Fpn'], { encoding: 'utf8' }).stdout || '').split(/^p/m).filter(s => s.split('\n').some(l => l === `n${cwd}` || l.startsWith(`n${cwd}/`))).map(s => parseInt(s)).filter(id => rows.some(r => r[0] === id && r[1] === 1)) : []
+    const pids = [...new Set([p.pid, ...seen, ...lost])]
+    for (const id of pids) pids.push(...rows.filter(r => r[1] === id && !pids.includes(r[0])).map(r => r[0]))
+    const fresh = pids.filter(id => !seen.has(id))
+    for (const id of [-p.pid, ...fresh]) try { process.kill(id, 'SIGKILL') } catch {}
+    if (!fresh.length) return
+    for (const id of fresh) seen.add(id)
+  }
 }
 function track(p, ms, onTimeout, runDir) {
   const cwd = runDir && fs.realpathSync(runDir)

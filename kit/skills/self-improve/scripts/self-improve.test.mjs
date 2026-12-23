@@ -44,6 +44,43 @@ test('decide needs margin and no regression', () => {
   assert.equal(d(s([1, 0], [0, 0]), { t0: { pass: [1, 1] } }).accept, false)
 })
 
+test('gain says how sure the difference is, item by item', () => {
+  // 10 items, 2 runs: half the items go from 1 of 2 to 2 of 2
+  const base = { t0: { pass: [...Array(10).fill(1), ...Array(10).fill(0)], items: 10 } }
+  const cand = { t0: { pass: [...Array(10).fill(1), ...Array(5).fill(1), ...Array(5).fill(0)], items: 10 } }
+  const g = d(base, cand).gain
+  assert.equal(g.items, 10)
+  assert.ok(Math.abs(g.mean - 0.25) < 1e-9 && g.low > 0.05 && g.low < 0.07 && g.high > 0.43 && g.high < 0.45, JSON.stringify(g))
+  assert.match(d(base, cand).why, /75%, gain 25 points \(95%: 6 to 44\)$/)
+  // one item up in four could be chance
+  const one = d(s([1, 0, 0, 1]), s([1, 1, 0, 1]))
+  assert.ok(one.gain.low < 0)
+  assert.match(one.why, /could be chance$/)
+  // one item, or every item moving alike, gives no spread to measure
+  for (const [b, c] of [[[0], [1]], [[0, 0, 0], [1, 1, 1]], [[1, 0, 1], [1, 0, 1]]]) {
+    assert.equal(d(s(b), s(c)).gain, undefined)
+    assert.doesNotMatch(d(s(b), s(c)).why, /gain|NaN/)
+  }
+})
+
+test('gain uses the small-sample interval', () => {
+  // t for 2, 5 and 9 degrees of freedom
+  for (const [n, t] of [[3, 4.303], [6, 2.571], [10, 2.262]]) {
+    const g = d(s(Array(n).fill(0)), s([1, ...Array(n - 1).fill(0)])).gain
+    const sd = Math.sqrt(1 / n), used = (g.high - g.mean) / (sd / Math.sqrt(n))
+    assert.ok(Math.abs(used - t) < 0.06, `${n} items: ${used}`)
+  }
+})
+
+test('a cost accept shows how far the pass rates could differ', () => {
+  // two runs of 4 items: one item up a pass, one down
+  const base = { t0: { pass: [1, 1, 1, 0, 1, 0, 1, 0], items: 4, turns: 5, cost: 1 } }
+  const cand = { t0: { pass: [1, 1, 1, 0, 1, 1, 0, 0], items: 4, turns: 5, cost: 0.5 } }
+  const v = d(base, cand)
+  assert.equal(v.accept, true)
+  assert.match(v.why, /^same pass rate, cost 1\.000 -> 0\.500, gain 0 points \(95%: -\d+ to \d+\)$/)
+})
+
 test('decide tie breaks on cost and turns', () => {
   const base = s([1, 0]), cheap = { t0: { pass: [1, 0], turns: 3, cost: 0.1 } }
   assert.equal(d(base, cheap).accept, true)

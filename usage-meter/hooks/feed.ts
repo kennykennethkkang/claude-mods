@@ -1,5 +1,5 @@
 import type { EngineInterface, SessionContextBreakdown, SessionUsage } from 'claude-code'
-import { OWN, awaitsApproval, closedOut, handedOff, handoff, hardFull, keepGoing, liveAgents, maybeHandoff, nearFull, openWork, pausePrompt, restoreFeed, saveFeed, whatIsLive } from './handoff'
+import { OWN, awaitsApproval, branchOf, closedOut, handedOff, handoff, hardFull, keepGoing, liveAgents, maybeHandoff, nearFull, openWork, pausePrompt, restoreFeed, saveFeed, whatIsLive } from './handoff'
 import { ensureOpenTasks, handoffNote, openTasks, summaryOf } from './handoff-note'
 import { POST_EVERY_MS, discover, fetchSoon, fetchWithin, homeDir, homeOf, norm, post, rootOf, withToken } from './hub'
 import { HUB_RESUME, RESUME_DEDUP_MS, holding, liftHold, loadHold } from './limits'
@@ -158,8 +158,7 @@ export async function readNote($: EngineInterface) {
   const plan = feed.plan?.startsWith(`${dir}/`) ? undefined : (await $.fs.list(dir).catch(() => [])).filter(e => e.kind === 'file' && e.name.endsWith('.md')).sort((a, b) => b.mtimeMs - a.mtimeMs)[0]
   const planPath = feed.plan?.startsWith(`${dir}/`) ? feed.plan : plan ? `${dir}/${plan.name}` : undefined
   const planText = planPath ? String(await $.fs.read(planPath).catch(() => '')) : undefined
-  const head = String(await $.fs.read(`${cwd}/.git/HEAD`).catch(() => ''))
-  const branch = /^ref: refs\/heads\/(.+)$/m.exec(head)?.[1]
+  const branch = await branchOf($, cwd)
   const id = await $.session.id()
   const transcript = await transcriptOf($)
   await syncShells($, transcript)
