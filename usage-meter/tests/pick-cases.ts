@@ -79,7 +79,7 @@ export default [
    "files": 2
   },
   "expect": {
-   "model": "haiku",
+   "model": "sonnet",
    "effort": "medium",
    "ultracode": false,
    "ultrathink": false
@@ -384,7 +384,7 @@ export default [
    "files": 1
   },
   "expect": {
-   "model": "haiku",
+   "model": "sonnet",
    "effort": "medium",
    "ultracode": false,
    "ultrathink": false

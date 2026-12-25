@@ -3,7 +3,7 @@ import { creditsIn, jevRun, keepOf, readNote, settle, start } from './feed'
 import { LISTS, type Summary, type Task } from './handoff-note'
 import { branchFor, planWords, words } from './branch-name'
 import { fetchSoon, norm, post } from './hub'
-import { indefiniteOn } from './indefinite'
+import { indefiniteOn, typedStop } from './indefinite'
 import { holding } from './limits'
 import { level } from './model'
 import { redact } from './redact'
@@ -194,13 +194,13 @@ export async function handoff($: EngineInterface, force: boolean) {
     const kept = force && done ? await keepOf($) : undefined
     if (kept) await fetchSoon($, `http://127.0.0.1:${kept.home.port}/hub`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: kept.home.token, kind: 'handoff', sessionId: id, cwd, note: done, force: true }),
+      body: JSON.stringify({ token: kept.home.token, kind: 'handoff', sessionId: id, cwd, note: done, force: true, ...((await typedStop($).catch(() => false)) ? { stopping: true } : {}) }),
     })
     return
   }
   const kept = await keepOf($)
   if (!kept || (!force && kept.keep.onFull !== 'fresh')) return
-  const { home, keep } = kept
+  const { home, keep } = kept, stopping = await typedStop($).catch(() => false)
   const now = await $.clock.now()
   if (!force && st.handoffFailedAt !== undefined && now - st.handoffFailedAt < HANDOFF_RETRY_MS) return
   feed.handedOff = id
@@ -217,7 +217,7 @@ export async function handoff($: EngineInterface, force: boolean) {
   await $.fs.write(path, note)
   const sent = await fetchSoon($, `http://127.0.0.1:${home.port}/hub`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: home.token, kind: 'handoff', sessionId: id, cwd, note: path, plan: planPath, task: firstTask, branch: keep.freshBranch ? branchFor(planPath, firstTask, new Date(now)) : undefined, ...(force ? { force: true } : {}) }),
+    body: JSON.stringify({ token: home.token, kind: 'handoff', sessionId: id, cwd, note: path, plan: planPath, task: firstTask, branch: keep.freshBranch ? branchFor(planPath, firstTask, new Date(now)) : undefined, ...(force ? { force: true } : {}), ...(stopping ? { stopping } : {}) }),
   })
   // No successor opened: keep working, and the next settle or hub ask tries again.
   if (!sent?.ok) {

@@ -1,21 +1,39 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, SessionContextBreakdown } from 'claude-code'
 
-import { budgetDenial, pausedDenial } from '../hooks/company.ts'
+import { budgetDenial, heavy, memoryDenial, pausedDenial } from '../hooks/company.ts'
 import { creditsIn, deliver, dietOf, jevRun, ownerOf, poll } from '../hooks/feed.ts'
 import { branchFor } from '../hooks/branch-name.ts'
 import { branchOf, endsAsking, handoffDenial, keepError, maybeHandoff, nearFull, notePlan, noteTasks, pausePrompt, restoreFeed } from '../hooks/handoff.ts'
 import { ensureOpenTasks, handoffNote, summaryOf } from '../hooks/handoff-note.ts'
 import { discover, homeOf, norm, targetsOf } from '../hooks/hub.ts'
-import { carryGoal, gateShell, indefiniteAsk, indefiniteDenial, indefiniteOn, indefiniteStop } from '../hooks/indefinite.ts'
-import { heldNow, holdDenial, holdLine, holdTick, hubHold, noteActive, overLimit, untilText } from '../hooks/limits.ts'
+import { carryGoal, gateShell, indefiniteAsk, indefiniteDenial, indefiniteOn, indefiniteStop, noteCut, noteWrap, retryCut, saysStop } from '../hooks/indefinite.ts'
+import { cutAgain, heldNow, holdDenial, holdLine, holdTick, hubHold, noteActive, overLimit, takeResume, untilText } from '../hooks/limits.ts'
 import { additive, agentFileModel, cleanReport, debugBrief, escalationNote, learnRun, memoryDir, pickModel, spawnModel, type Learned, type Run } from '../hooks/model.ts'
 import { redact } from '../hooks/redact.ts'
 import { liveShells, noteShell, shellsDone } from '../hooks/shells.ts'
 import { LIMIT_TEXT, codexDenial, codexOutDenial } from '../hooks/codex-first.ts'
 import { register, timerWork } from '../hooks/register.ts'
-import { st } from '../hooks/state.ts'
+import { held, st } from '../hooks/state.ts'
 import { classify, readSmart, smartPick as smartModelPick } from '../hooks/smart.ts'
+
+test('no new subagent while the computer is nearly out of memory', () => {
+  const now = 1_000_000
+  expect(memoryDenial({ low: true, at: now - 30_000 }, now)).toContain('nearly out of memory')
+  // Old: no window is open to say it passed.
+  expect(memoryDenial({ low: true, at: now - 180_000 }, now)).toBe(undefined)
+  for (const f of [undefined, {}, { low: false, at: now }, { low: true }]) expect(memoryDenial(f, now)).toBe(undefined)
+})
+
+test('heavy: what starts a test run, a build, a server or a browser, not what reads, closes or stops one', () => {
+  for (const c of ['pnpm run test', 'cd extension && npx tsx --test test/a.test.ts', 'pnpm --dir extension test', "pnpm --dir '/a b/x' run typecheck > /tmp/x", 'npx vitest run a', 'x; node --import tsx --test a', '(npx tsc --noEmit | head)', 'npx next dev -p 3010', 'npx vite', 'npx vite build',
+    "agent-browser --session a 'open' 'http://localhost'", 'python3 ~/Documents/GitHub/MiroFish/sb-pilot.py --tier local', 'python3 -m pytest', "perl -e 'alarm 600; exec @ARGV' -- pnpm run test:root", 'time npm test', 'nohup npm run dev', 'if true; then npm test; fi', 'for f in a b; do npx tsx --test $f; done', 'env CI=1 npm test', "NODE_OPTIONS='--x y' npm test",
+    './node_modules/.bin/vitest run', 'pnpm -r test', 'pnpm --filter=web dev', 'pnpm --dir web exec next dev', 'npx --yes vitest', 'claude plugin test ./usage-meter', 'ollama serve']) expect([c, heavy(c)]).toEqual([c, true])
+  for (const c of ['git status', 'command grep -E "firebase|vite|playwright" x', "command grep -rnE '(vitest|jest)' .", 'cat test/a.test.ts', 'agent-browser --session a close', 'agent-browser --session open-test close', "agent-browser --session a eval 'window.open()'", 'kill 123', 'npm view tsx version', "perl -e 'sleep 300'", 'ls build', "echo 'x; npm run dev'", 'cat playwright.config.ts', 'git diff vite.config.ts']) expect([c, heavy(c)]).toEqual([c, false])
+  const t = Date.now()
+  for (const s of [';', 'a(b);', '\n', 'A=1 ', 'npx ', 'npm -a ', "'", 'agent-browser -a b ', 'node x ']) heavy(s.repeat(50_000))
+  expect(Date.now() - t).toBeLessThan(1000)
+})
 
 test('classifies the spawn brief without the Goal instructions', () => {
   expect(classify('Fix the layout. Run indefinitely is on. Audit for bugs. `Run indefinitely: done`.')).toBe('fix')
@@ -234,6 +252,20 @@ test('a stop notice queued mid-turn shows on the lead\'s next tool call, once', 
   expect(next).toContain('needs no second action')
   expect(next).not.toContain('run the tests')
   expect(await call({ tool: 'Bash', command: 'git status' })).not.toContain('Switchboard stopped')
+})
+
+test('low memory refuses a browser start, and lets it be closed', async () => {
+  const fake = {
+    env: { get: async () => '/u' }, session: { id: async () => 'chat-low', cwd: async () => '/u' }, clock: { now: async () => 9.9e12 },
+    store: { get: async () => undefined, set: async () => undefined },
+    fs: { list: async () => [], read: async (p: string) => p.endsWith('/memory.json') ? JSON.stringify({ low: true, at: 9.9e12 - 1000 }) : '' },
+    http: { fetch: async () => ({ status: 204, ok: true }) },
+  } as unknown as EngineInterface
+  const handlers = new Map<string, (...a: unknown[]) => Promise<unknown>>()
+  register(((name: string, a: unknown, b: unknown) => { handlers.set(name, (b ?? a) as never); return { catch: () => undefined } }) as never)
+  const call = async (command: string) => JSON.stringify(await handlers.get('tool.call')!(fake, { tool: 'Bash', command }, async () => ({ result: {} })))
+  expect(await call('agent-browser --session a open http://localhost')).toContain('nearly out of memory, so no new test run')
+  expect(await call('agent-browser --session a close')).not.toContain('nearly out of memory')
 })
 
 test('reads the OpenRouter balance wherever it is printed', () => {
@@ -491,6 +523,11 @@ test('a spawn logs role and model picks; an escalation logs the model final', as
   const designer = await $.agent.spawn({ subagentType: 'designer', prompt: 'Fix the crash', description: 'x' } as never)
   const explore = await $.agent.spawn({ subagentType: 'Explore', prompt: 'Compare two libraries', description: 'x' } as never)
   expect([designer.model, explore.model]).toEqual(['sonnet', 'haiku'])
+  // a short qa brief stays on the role file's model, even when haiku has the better record
+  files.set('/u/.claude/agents/qa.md', '---\nname: qa\nmodel: sonnet\n---\n')
+  const qa = await $.agent.spawn({ subagentType: 'qa', prompt: 'Fix check on web/board.tsx', description: 'x' } as never)
+  expect(rows().at(-1)).toMatchObject({ task: 'fix' })
+  expect(qa.model).toBe('sonnet')
   void s
 })
 
@@ -1817,6 +1854,37 @@ test('an edit counts as the chat file only once it ran, never when denied', asyn
   expect(lastLive()).toContain('"file":"/u/Armasu/ok.ts"')
 })
 
+test('tells Switchboard each running subagent and its model until it ends, with the smart switch off too', async ($, on) => {
+  const posts: string[] = []
+  let now = 5.1e12, n = 0
+  on('env.get', () => ({ value: '/u' }))
+  on('session.cwd', () => ({ value: '/u/Armasu' }))
+  on('session.id', () => ({ value: 'chat-team' }))
+  on('clock.now', () => ({ value: now }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
+  on('fs.list', () => ({ value: [{ name: 'a-1.json', kind: 'file', size: 10, mtimeMs: 0, isLink: false }] }))
+  on('fs.read', (_, e) => ({ value: String(e.path).endsWith('a-1.json') ? JSON.stringify({ port: 7, workspace: '/u/Armasu', hubToken: 't' }) : String(e.path).endsWith('company.json') ? '{"smartModelSwitch":false}' : '' }))
+  on('http.fetch', (_, e) => { posts.push(String(e.init?.body ?? '')); return { value: { status: 204, ok: true, headers: {}, text: '' } } })
+  on('session.model', () => ({ value: 'claude-opus-5-6' }))
+  on('session.usage', () => ({ value: { context: { tokens: 1, window: 1_000_000, percent: 0 }, rateLimits: [], startedAt: 0 } }))
+  on('clock.every', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('agent.spawn', (_, e) => ({ model: e.model ?? 'claude-haiku-5-5', agentId: `team${++n}` }))
+  on('turn.complete', () => ({ text: '' }))
+  const agents = async () => {
+    now += 10_000
+    await $.session.start({ cwd: '/u/Armasu', surface: 'terminal', isInteractive: true })
+    return JSON.parse(posts.filter(p => p.includes('"kind":"live"')).at(-1) ?? '{}').agents
+  }
+  const spawn = (model?: string) => $.agent.spawn({ subagentType: 'researcher', prompt: 'x', description: 'x', model } as never)
+  const first = await spawn('claude-fable-5-2')
+  await spawn()
+  expect(await agents()).toEqual({ team1: 'claude-fable-5-2', team2: 'claude-haiku-5-5' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', agentId: first.agentId } as never)
+  expect(await agents()).toEqual({ team2: 'claude-haiku-5-5' })
+})
+
 test('holds at pauseAt or over, 99 by default, never when off, and not past a reset', () => {
   const at = Date.parse('2026-11-08T12:00:00Z')
   const w = [{ kind: 'five_hour', percentUsed: 99.4, resetsAt: '2026-11-08T12:00:00Z' }, { kind: 'seven_day', percentUsed: 40, resetsAt: '2026-11-10T00:00:00Z' }]
@@ -1825,8 +1893,14 @@ test('holds at pauseAt or over, 99 by default, never when off, and not past a re
   expect(overLimit(w, 40, at - 1)?.kind).toBe('five_hour')
   expect(overLimit(w, null, at - 1)).toBeUndefined()
   expect(overLimit(w, undefined, at)).toBeUndefined()
-  // Resumed by hand in Switchboard: that window no longer holds.
-  expect(overLimit(w, undefined, at - 1, at + 60_000)).toBeUndefined()
+  // Resumed by hand in Switchboard: that window no longer holds, another kind still does.
+  expect(overLimit(w, undefined, at - 1, { five_hour: at + 60_000 })).toBeUndefined()
+  expect(overLimit(w, undefined, at - 1, { seven_day: at + 60_000 })?.kind).toBe('five_hour')
+  // The 5-hour window has its own %, lower while many agents run; the week keeps pauseAt.
+  const busy = [{ kind: 'five_hour', percentUsed: 96, resetsAt: at }, { kind: 'seven_day', percentUsed: 97, resetsAt: at + 9e8 }]
+  expect(overLimit(busy, 99, at - 1)).toBeUndefined()
+  expect(overLimit(busy, 99, at - 1, {}, 96)).toEqual({ kind: 'five_hour', percent: 96, resetsAt: at })
+  expect(overLimit(busy, null, at - 1, {}, 96)).toBeUndefined()
   expect(hubHold({ kind: 'five_hour', percent: 99, resumeAt: at }, at - 1)).toEqual({ kind: 'five_hour', percent: 99, resetsAt: at })
   expect(hubHold({ kind: 'five_hour', percent: 99, resumeAt: at }, at)).toBeUndefined()
   expect(hubHold(undefined, at)).toBeUndefined()
@@ -1851,7 +1925,7 @@ const holdDouble = (o: { windows: unknown[]; pause?: unknown; id: string }) => {
     session: { id: async () => o.id, cwd: async () => '/proj', usage: async () => ({ cost: o.cost === undefined ? undefined : { usd: o.cost } }) },
     process: { run: async (argv: string[], init: { cwd?: string; timeoutMs?: number }) => { s.runs.push({ argv, init }); return o.run ? o.run(argv, init) : { exitCode: 0, stdout: '', stderr: '' } } },
     env: { get: async () => '/u' },
-    store: { get: async (k: string) => s.store[k], set: async (k: string, v: unknown) => { s.store[k] = JSON.parse(JSON.stringify(v)) } },
+    store: { get: async (k: string) => s.store[k], set: async (k: string, v: unknown) => { s.store[k] = JSON.parse(JSON.stringify(v)) }, delete: async (k: string) => { delete s.store[k] } },
     fs: {
       list: async () => [{ name: 'a-1.json', kind: 'file' }],
       read: async (p: string) => (p.endsWith('limits.json') ? JSON.stringify(s.limits) : p.endsWith('company.json') ? '{}' : JSON.stringify({ port: 1, workspace: '/u', hubToken: 't' })),
@@ -1942,11 +2016,143 @@ test('Switchboard resuming first lifts the hold and the mod sends nothing more',
   expect(s.prompts.length).toBe(1)
 })
 
+test('a chat restarted while held still carries on at the reset, whatever other chats held since', async () => {
+  const reset = (hb += 1e9) + 3_600_000
+  const windows = [{ kind: 'five_hour', percentUsed: 99, resetsAt: new Date(reset).toISOString() }]
+  const { $, s } = holdDouble({ id: 'hold-6', windows })
+  await noteActive($)
+  await holdTick($)
+  // Another chat holds after it, in the same store.
+  const other = holdDouble({ id: 'hold-7', windows })
+  other.s.store = s.store
+  await holdTick(other.$)
+  // The restart: a new process with nothing in memory, eleven quiet minutes later.
+  held.id = held.hold = held.resumedAt = undefined
+  st.activeAt = -Infinity
+  s.now += 11 * 60_000
+  await holdTick($)
+  s.now = reset + 11_000
+  await holdTick($)
+  expect(s.prompts.length).toBe(1)
+  expect(s.prompts[0]).toMatch(/^Switchboard: usage limit reset\. Carry on from where you stopped/)
+  expect(s.store['hold:hold-6']).toBeUndefined()
+})
+
+test('a chat reopened days after its hold is not sent on', async () => {
+  const reset = (hb += 1e9) + 3_600_000
+  const { $, s } = holdDouble({ id: 'hold-8', windows: [] })
+  s.store['hold:hold-8'] = { kind: 'five_hour', percent: 99, resetsAt: reset, mid: true }
+  s.now = reset + 3 * 86_400_000
+  await holdTick($)
+  expect(s.prompts).toEqual([])
+})
+
+test('a chat unpaused with no prompt still takes the one Switchboard sends', async () => {
+  const reset = (hb += 1e9) + 600_000
+  const { $, s } = holdDouble({ id: 'hold-9', windows: [], pause: { kind: 'five_hour', percent: 99, resumeAt: reset, chats: [] } })
+  st.activeAt = -Infinity
+  await holdTick($)
+  s.now = reset + 11_000
+  await holdTick($)
+  expect(s.prompts).toEqual([])
+  await deliver($, [{ id: 'r9', kind: 'prompt', text: 'Usage limit reset. Continue where you stopped; resume any subagents cut off with SendMessage.' }])
+  expect(s.prompts.length).toBe(1)
+})
+
+test('a call denied while a tick is running still counts as cut off', async () => {
+  const reset = (hb += 1e9) + 3_600_000
+  const { $, s } = holdDouble({ id: 'hold-10', windows: [{ kind: 'five_hour', percentUsed: 99, resetsAt: new Date(reset).toISOString() }] })
+  s.store['hold:hold-10'] = { kind: 'five_hour', percent: 99, resetsAt: reset }
+  st.activeAt = -Infinity
+  // The tick waits on the saved feed; the denial lands then.
+  const get = $.store.get
+  Object.assign($.store, { get: async (k: string) => { if (k === 'feeds') await heldNow($); return get(k as never) } })
+  await holdTick($)
+  s.now = reset + 11_000
+  await holdTick($)
+  expect(s.prompts.length).toBe(1)
+})
+
+test('Resume now on the week leaves a chat held for the 5-hour window until that one resets', async () => {
+  const reset = (hb += 1e9) + 3_600_000, week = reset + 4 * 86_400_000
+  const windows = [{ kind: 'seven_day', percentUsed: 100, resetsAt: new Date(week).toISOString() }, { kind: 'five_hour', percentUsed: 99, resetsAt: new Date(reset).toISOString() }]
+  const { $, s } = holdDouble({ id: 'hold-11', windows })
+  await noteActive($)
+  await holdTick($)
+  expect(s.status.at(-1)).toMatch(/seven-day/)
+  s.limits = { windows, resumed: { seven_day: week + 60_000 } }
+  s.now += 11_000
+  await holdTick($)
+  expect(s.status.at(-1)).toMatch(/five-hour limit at 99%, resumes in 59m/)
+  s.now = reset + 11_000
+  await holdTick($)
+  expect(s.prompts.length).toBe(1)
+})
+
+test('the 5-hour window holds at the lower % Switchboard sets for a busy team', async () => {
+  const reset = (hb += 1e9) + 3_600_000
+  const { $, s } = holdDouble({ id: 'hold-12', windows: [{ kind: 'five_hour', percentUsed: 96, resetsAt: new Date(reset).toISOString() }] })
+  s.limits.pauseAt = 99
+  await holdTick($)
+  expect(s.status).toEqual([])
+  s.limits.pauseAtFiveHour = 96
+  s.now += 11_000
+  await holdTick($)
+  expect(s.status.at(-1)).toBe('Paused: five-hour limit at 96%, resumes in 59m')
+})
+
+test('a chat that hits the limit soon after a resume still takes the next resume prompt', async () => {
+  const reset = (hb += 1e9) + 600_000
+  const { $, s } = holdDouble({ id: 'hold-15', windows: [] })
+  s.store['hold:hold-15'] = { kind: 'five_hour', percent: 99, resetsAt: reset, mid: true }
+  await holdTick($)
+  expect(s.prompts.length).toBe(1)
+  const next = { id: 'r15', kind: 'prompt' as const, text: 'Switchboard: the usage limit reset. Continue where you left off; if you need the user, ask with AskUserQuestion.' }
+  await deliver($, [next])
+  expect(s.prompts.length).toBe(1)
+  cutAgain()
+  await deliver($, [next])
+  expect(s.prompts.length).toBe(2)
+})
+
+test('a held chat Switchboard reopens on its resume prompt sends none of its own', async () => {
+  const reset = (hb += 1e9) + 600_000
+  for (const [i, text] of ['Usage limit reset. Continue where you stopped; resume any subagents cut off with SendMessage.', 'Switchboard: the usage limit reset. Continue where you left off; if you need the user, ask with AskUserQuestion.'].entries()) {
+    const id = `hold-14${i}`
+    const { $, s } = holdDouble({ id, windows: [] })
+    s.store[`hold:${id}`] = { kind: 'five_hour', percent: 99, resetsAt: reset, mid: true }
+    s.now = reset + 61_000
+    expect(await takeResume($, 'Add a test')).toBe(true)
+    expect(s.store[`hold:${id}`]).toBeDefined()
+    expect(await takeResume($, text)).toBe(true)
+    await holdTick($)
+    expect(s.prompts).toEqual([])
+    expect(await takeResume($, text)).toBe(false)
+  }
+})
+
+test('a hand resume from a window on an older Switchboard counts too', async () => {
+  const reset = (hb += 1e9) + 600_000
+  const windows = [{ kind: 'five_hour', percentUsed: 99, resetsAt: new Date(reset).toISOString() }]
+  const { $, s } = holdDouble({ id: 'hold-13', windows })
+  await holdTick($)
+  s.limits = { windows, pauseOff: reset + 60_000 }
+  s.now += 11_000
+  await holdTick($)
+  expect(await heldNow($)).toBeUndefined()
+  // The week resumed there leaves the 5-hour hold on.
+  const week = reset + 4 * 86_400_000
+  s.limits = { windows: [...windows, { kind: 'seven_day', percentUsed: 99, resetsAt: new Date(week).toISOString() }], pauseOff: week + 60_000 }
+  s.now += 11_000
+  await holdTick($)
+  expect(await heldNow($)).toMatch(/five-hour/)
+})
+
 test('a hand resume inside the limits.json cache is not undone by the next tick', async () => {
   const reset = (hb += 1e9) + 600_000
   const { $, s } = holdDouble({ id: 'hold-3b', windows: [], pause: { kind: 'five_hour', percent: 99, resumeAt: reset, chats: [] } })
   await holdTick($)
-  s.limits = { windows: [], pauseOff: reset }
+  s.limits = { windows: [], resumed: { five_hour: reset } }
   s.now += 2_000
   await deliver($, [{ id: 'r3', kind: 'prompt', text: 'Usage limit reset. Continue where you stopped; resume any subagents cut off with SendMessage.' }])
   await holdTick($)
@@ -1956,7 +2162,7 @@ test('a hand resume inside the limits.json cache is not undone by the next tick'
 })
 
 // pauseRig's clock is 9.95e12; this hold resets an hour later.
-const seedHold = (id: string) => ({ hold: { id, hold: { kind: 'five_hour', percent: 99, resetsAt: 9.95e12 + 3_600_000, mid: true } } })
+const seedHold = (id: string) => ({ [`hold:${id}`]: { kind: 'five_hour', percent: 99, resetsAt: 9.95e12 + 3_600_000, mid: true } })
 
 test('a held chat with open tasks is not nudged to keep working: each nudge is a paid turn the hold denies', async ($, on) => {
   const o = { prompts: [] as string[], posts: [] as string[], notes: [] as string[] }
@@ -2035,7 +2241,7 @@ test('run indefinitely blocks a stop until the answer ends with the done line', 
 
 test('run indefinitely does not block while paused for a usage limit', async () => {
   const { $, s } = indDouble({ id: 'k1', flags: { k1: 7 } })
-  s.store.hold = { id: 'k1', hold: { resetsAt: s.now + 3_600_000, percent: 99, kind: 'five_hour' } }
+  s.store['hold:k1'] = { resetsAt: s.now + 3_600_000, percent: 99, kind: 'five_hour' }
   expect(await indefiniteStop($, 'stopping for the limit')).toBeUndefined()
 })
 
@@ -2095,7 +2301,7 @@ test('a hold does not use up the up-front ask round', async () => {
   const f: Record<string, number> = {}
   const { $, s } = indDouble({ id: 'q1', flags: f })
   f.q1 = s.now
-  s.store.hold = { id: 'q1', hold: { resetsAt: s.now + 3_600_000, percent: 99, kind: 'five_hour' } }
+  s.store['hold:q1'] = { resetsAt: s.now + 3_600_000, percent: 99, kind: 'five_hour' }
   expect(await indefiniteStop($, 'paused')).toBeUndefined()
   expect(await indefiniteDenial($, 'AskUserQuestion')).toBeUndefined()
 })
@@ -2140,6 +2346,224 @@ test('autopilot wraps up with under 15 minutes left instead of starting a round'
   // Switchboard's start prompt already sent round 1, so a short cap only wraps here
   expect(await stopWith('t3', 0.25, 14)).toMatch(/^Autopilot is stopping \(time is up\)/)
   expect(await stopWith('t4', 0.4, 20)).toMatch(/^Autopilot is on \(round 1/)
+})
+
+test('a message-box prompt waiting for the turn end lets the round end, and the run goes on after it', async () => {
+  for (const [id, flag, round] of [['q1', { onAt: 1e12, autopilot: true }, /^Autopilot is on/], ['q2', 7, /^Run indefinitely is on/]] as const) {
+    const { $, s } = indDouble({ id, flags: { [id]: flag } })
+    let settle = { ok: () => {}, fail: (_: Error) => {} }
+    Object.assign($, { prompt: { submit: () => new Promise<object>((ok, fail) => { settle = { ok: () => ok({}), fail } }) } })
+    const stop = () => { s.now += 60_000; return indefiniteStop($, 'round done') }
+    expect(await stop()).toMatch(round)
+    for (const end of ['ok', 'fail'] as const) {
+      const sent = deliver($, [{ id: 'b', kind: 'prompt', text: 'rename the header' }]).catch(() => undefined)
+      await new Promise(r => setTimeout(r, 5))
+      expect(await stop()).toBeUndefined()
+      // Another mod may hold the stop: the prompt still waits.
+      expect(await stop()).toBeUndefined()
+      settle[end](new Error('refused'))
+      await sent
+      expect(await stop()).toMatch(round)
+    }
+    expect(doneOf(s.posts)).toEqual([])
+  }
+})
+
+test('a message-box prompt that comes in while the gate runs also ends the round', async () => {
+  for (const [id, flag, round] of [['q3', { onAt: 1e12, autopilot: true, gate: 'x' }, /^Autopilot is on/], ['q4', { onAt: 7, gate: 'x' }, /^Run indefinitely is on/]] as const) {
+    let sent: Promise<unknown> | undefined, ok = (_: object) => {}
+    const { $, s } = indDouble({ id, flags: { [id]: flag }, run: () => {
+      sent ??= deliver($, [{ id: 'b', kind: 'prompt', text: 'rename the header' }])
+      return new Promise(r => setTimeout(() => r({ exitCode: 1, stdout: '', stderr: '' }), 5)) as never
+    } })
+    Object.assign($, { prompt: { submit: () => new Promise<object>(r => { ok = r }) } })
+    expect(await indefiniteStop($, 'round done')).toBeUndefined()
+    ok({})
+    await sent
+    s.now += 60_000
+    expect(await indefiniteStop($, 'renamed')).toMatch(round)
+  }
+})
+
+test('autopilot does not end itself with time left', async () => {
+  const { $, s } = indDouble({ id: 'e1', flags: { e1: { onAt: 1e12, autopilot: true } } })
+  expect(await indefiniteStop($, 'All good.\nAutopilot: stopped')).toMatch(/^Autopilot is on \(round 1, until stopped\)/)
+  expect(doneOf(s.posts)).toEqual([])
+})
+
+test('a new time named during the wrap-up keeps autopilot going', async () => {
+  const flags: Record<string, { onAt: number; autopilot: true; maxHours: number }> = {}
+  const { $, s } = indDouble({ id: 'e2', flags })
+  flags.e2 = { onAt: s.now - 3 * 3_600_000, autopilot: true, maxHours: 3 }
+  expect(await indefiniteStop($, 'round done')).toMatch(/^Autopilot is stopping \(time is up\)/)
+  flags.e2.maxHours = 8
+  expect(await indefiniteStop($, 'Autopilot: stopped')).toMatch(/^Autopilot is on \(round 1, 5\.0 h left\)/)
+  flags.e2.maxHours = 3
+  expect(await indefiniteStop($, 'round done')).toMatch(/^Autopilot is stopping/)
+  expect(await indefiniteStop($, 'Autopilot: stopped')).toBeUndefined()
+  expect(doneOf(s.posts)[0].reason).toBe('time is up')
+})
+
+test('stop typed in the terminal wraps autopilot up once, then ends it', async () => {
+  for (const [i, text] of ['stop', 'ok stop autopilot now', 'Please turn off autopilot.', "stop, I'm back", 'you can stop now', 'stop after this round', 'turn autopilot off pls'].entries()) {
+    const id = 'e3' + i
+    const { $, s } = indDouble({ id, flags: { [id]: { onAt: 1e12, autopilot: true } } })
+    await noteWrap($, text)
+    expect(await indefiniteStop($, 'ok')).toMatch(/^Autopilot is stopping \(stopped by you\)/)
+    expect(await indefiniteStop($, 'Autopilot: stopped')).toBeUndefined()
+    expect(doneOf(s.posts)[0].reason).toBe('stopped by you')
+  }
+  for (const [i, text] of ['stop the dev server', 'stop autopilot tests from failing', 'run until I tell you to stop', "don't stop autopilot"].entries()) {
+    const id = 'e4' + i
+    const { $ } = indDouble({ id, flags: { [id]: { onAt: 1e12, autopilot: true } } })
+    await noteWrap($, text)
+    expect(await indefiniteStop($, 'ok')).toMatch(/^Autopilot is on/)
+  }
+})
+
+test('a wrap-up with no closing line is asked again up to six times, once past a cost cap', async () => {
+  for (const [id, cfg, cost, max, why] of [['w1', {}, undefined, 6, 'stopped by you'], ['w2', { maxCostUsd: 5 }, 9, 1, 'cost cap reached']] as const) {
+    const { $, s } = indDouble({ id, cost, flags: { [id]: { onAt: 1e12, autopilot: true, ...cfg } } })
+    if (id === 'w1') await noteWrap($, 'stop')
+    const stop = () => { s.now += 600_000; return indefiniteStop($, 'ok') }
+    expect(await stop()).toMatch(/^Autopilot is stopping/)
+    for (let i = 1; i < max; i++) expect(await stop()).toMatch(/^Autopilot is still stopping/)
+    expect(await stop()).toBeUndefined()
+    expect(doneOf(s.posts)[0].reason).toBe(why + ', the last item may not be finished')
+  }
+})
+
+// The same phrases as extension/test/typed-loop.test.ts in Switchboard, which holds the message box to them.
+test('a stop is read inside a longer message, its lookalikes are not', () => {
+  for (const t of [
+    'cancel autopilot', 'exit autopilot mode', 'disable the autopilot', 'stop autopilot and fix the header', 'stop autopilot, then run the tests', 'Looks good. Stop autopilot.',
+    "I don't need it anymore, stop autopilot", "I don't like this, stop autopilot", 'never mind, stop autopilot', 'please stop auto-pilot\nand show me the diff', 'fix the header, then stop autopilot', 'stop autopilot for today', 'finish this round then stop',
+    "stop autopilot, don't start another round", 'cancel autopilot and fix the header', 'turn autopilot off and fix the header', 'stop autopilot then run the tests', 'actually stop autopilot', 'stop running autopilot', 'fix the header\nstop autopilot', 'stop autopilot: the tests are fine', 'the header breaks when zoomed, stop autopilot', 'it looked fine after the merge\nstop autopilot', 'before I forget, stop autopilot',
+    'new plan: stop autopilot', "pause autopilot until I'm back", 'stop until tomorrow', '"stop autopilot"', '> stop autopilot', 'like I said: stop autopilot', 'if you can, stop autopilot', 'also stop autopilot', 'stop autopilot and turn off the dev server', 'stop autopilot, after this round', 'end the run', 'end it', 'turn it off',
+  ]) expect([t, saysStop(t)]).toEqual([t, true])
+  for (const t of [
+    'stop autopilot when the tests pass', 'stop autopilot, but only when the tests pass', 'stop autopilot, once the tests pass', 'if the tests pass, stop autopilot', 'when you finish the header, stop autopilot', 'do not stop autopilot', "keep going, don't stop autopilot",
+    'add a button to stop autopilot', 'the stop autopilot button is broken', 'stop autopilot tests from failing', 'stop autopilot in 2 hours', 'stop autopilot at 6am', 'keep going for 2 more hours, then stop autopilot',
+    'how do I stop autopilot?', 'when you finish the header, commit it, then stop autopilot', 'when the header is fixed\nstop autopilot', 'keep going untill 6, stop autopilot', 'the button says: stop autopilot', 'add a button (stop autopilot) to the panel',
+    '```\nstop autopilot\n```\ndoes nothing', '> stop autopilot\nwhy did this not work?', 'test cases:\n- stop autopilot\n- cancel autopilot', 'stop autopilot and goal mode from starting at boot', 'the button says: stop auto-pilot', 'once the build is green, push, and stop autopilot', 'fix it and when done, stop autopilot', 'so once you finish, stop autopilot', 'the terminal ignores it. Example: stop autopilot.', 'stop autopilot, but not yet', 'turn autopilot off and on', `stop autopilot.\n${'log line\n'.repeat(500)}`, 'pause until the build is green, then continue', '"cancel autopilot", "stop autopilot and fix the header" and `stop autopilot` typed there do nothing', 'cancel', 'cancel the order', 'exit', 'stop the build and fix the header', 'stop. the header is still wrong, fix it',
+  ]) expect([t, saysStop(t)]).toEqual([t, false])
+})
+
+test('the prompt event says who typed: an agent, a mod or a slash command that quotes a stop ends nothing', async ($, on) => {
+  let id = ''
+  on('session.id', () => ({ value: id }))
+  on('clock.now', () => ({ value: 2e12 }))
+  on('env.get', () => ({ value: '/u' }))
+  on('fs.read', () => ({ value: JSON.stringify({ [id]: { onAt: 1e12, autopilot: true } }) }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.cwd', () => ({ value: '/proj' }))
+  on('session.root', () => ({ value: '/proj' }))
+  on('classic.Stop', () => ({}))
+  storeOn(on as never)
+  const text = 'All checks pass. Stop autopilot.'
+  for (const [i, [origin, more, re]] of ([
+    [{ kind: 'composer' }, {}, /^Autopilot is stopping \(stopped by you\)/], [{ kind: 'bridge' }, {}, /^Autopilot is stopping \(stopped by you\)/],
+    [{ kind: 'peer-send-message' }, {}, /^Autopilot is on/], [{ kind: 'plugin', name: 'usage-meter', asUser: true }, {}, /^Autopilot is on/], [{ kind: 'composer' }, { command: { name: 'goal' } }, /^Autopilot is on/],
+  ] as const).entries()) {
+    id = 'e6' + i
+    await $.prompt.submit({ text, origin, ...more } as never)
+    expect(((await $.classic.Stop({ last_assistant_message: 'ok' } as never)) as { block?: string }).block).toMatch(re)
+  }
+})
+
+test('a turn cut off by a server error is tried again while a loop runs, later each time', async () => {
+  const flags: Record<string, unknown> = { r1: { onAt: 1e12, autopilot: true } }
+  const { $, s } = indDouble({ id: 'r1', flags })
+  const sent: string[] = []
+  Object.assign($, { prompt: { submit: async (p: { text: string }) => { sent.push(p.text) } } })
+  const wait = async (min: number) => { s.now += min * 60_000; await retryCut($) }
+  for (const error of ['rate_limit', 'authentication_failed', 'billing_error']) { await noteCut($, error); await wait(60) }
+  expect(sent).toEqual([])
+  await noteCut($, 'server_error')
+  await wait(0.5)
+  expect(sent.length).toBe(0)
+  await wait(0.6)
+  await wait(60)
+  expect(sent.length).toBe(1)
+  expect(sent[0]).toMatch(/^Switchboard: the last turn was cut off/)
+  await noteCut($, 'unknown')
+  await wait(1.1)
+  expect(sent.length).toBe(1)
+  await wait(1)
+  expect(sent.length).toBe(2)
+  // A good turn starts the wait over.
+  await indefiniteStop($, 'round done')
+  await noteCut($, 'overloaded')
+  await wait(1.1)
+  expect(sent.length).toBe(3)
+  // Switched off in the meantime: nothing is sent.
+  await noteCut($, 'server_error')
+  delete flags.r1
+  await wait(10)
+  expect(sent.length).toBe(3)
+  await noteCut($, 'server_error')
+  await wait(60)
+  expect(sent.length).toBe(3)
+})
+
+test('a resend that fails is tried again', async () => {
+  const { $, s } = indDouble({ id: 'r3', flags: { r3: { onAt: 1e12, autopilot: true } } })
+  let calls = 0
+  Object.assign($, { prompt: { submit: async () => { if (++calls === 1) throw new Error('busy') } } })
+  await indefiniteStop($, 'round done')
+  await noteCut($, 'server_error')
+  for (const min of [1.1, 1.1, 60]) { s.now += min * 60_000; await retryCut($) }
+  expect(calls).toBe(2)
+})
+
+test('rounds that end within seconds rest, then try again by themselves', async () => {
+  const { $, s } = indDouble({ id: 'r5', flags: { r5: { onAt: 1e12, autopilot: true } } })
+  const sent: string[] = []
+  Object.assign($, { prompt: { submit: async (p: { text: string }) => { sent.push(p.text) } } })
+  st.spin = { at: 0, n: 0, rests: 0 }
+  const stop = async (sec: number) => { s.now += sec * 1000; return indefiniteStop($, 'Still at the usage limit.') }
+  for (const sec of [600, 2, 2]) expect(await stop(sec)).toMatch(/^Autopilot is on/)
+  expect(await stop(2)).toBeUndefined()
+  s.now += 4 * 60_000; await retryCut($)
+  expect(sent.length).toBe(0)
+  s.now += 61_000; await retryCut($)
+  expect(sent[0]).toMatch(/^Switchboard: the loop is still on/)
+  // Still nothing done: it rests at once, longer.
+  expect(await stop(2)).toBeUndefined()
+  s.now += 6 * 60_000; await retryCut($)
+  expect(sent.length).toBe(1)
+  s.now += 5 * 60_000; await retryCut($)
+  expect(sent.length).toBe(2)
+  // A round with work in it goes straight on.
+  expect(await stop(300)).toMatch(/^Autopilot is on/)
+  expect(await stop(2)).toMatch(/^Autopilot is on/)
+})
+
+test('a new time or "keep going" after a typed stop takes the stop back', async () => {
+  const flags: Record<string, { onAt: number; autopilot: true; setAt?: number }> = { r4: { onAt: 1e12, autopilot: true } }
+  const { $, s } = indDouble({ id: 'r4', flags })
+  st.spin = { at: 0, n: 0, rests: 0 }
+  await noteWrap($, 'stop')
+  expect(await indefiniteStop($, 'round done')).toMatch(/^Autopilot is stopping \(stopped by you\)/)
+  s.now += 60_000
+  flags.r4.setAt = s.now
+  expect(await indefiniteStop($, 'wrapped up')).toMatch(/^Autopilot is on/)
+  s.now += 60_000
+  await noteWrap($, 'stop')
+  await noteWrap($, 'keep going until I stop it')
+  expect(await indefiniteStop($, 'round done')).toMatch(/^Autopilot is on/)
+  // Both typed while a tool ran: they arrive together, and the stop takes longer to read.
+  await Promise.all([noteWrap($, 'stop'), noteWrap($, 'keep going')])
+  expect(await indefiniteStop($, 'round done')).toMatch(/^Autopilot is on/)
+  await Promise.all([noteWrap($, 'keep going'), noteWrap($, 'stop')])
+  expect(await indefiniteStop($, 'round done')).toMatch(/^Autopilot is stopping/)
+})
+
+test('a hold met at the end of a turn resumes the loop after the reset', async () => {
+  const { $, s } = indDouble({ id: 'r2', flags: { r2: { onAt: 1e12, autopilot: true } } })
+  s.store['hold:r2'] = { resetsAt: s.now + 3_600_000, percent: 99, kind: 'five_hour' }
+  expect(await indefiniteStop($, 'round done')).toBeUndefined()
+  expect((s.store['hold:r2'] as { mid?: boolean }).mid).toBe(true)
 })
 
 test('a failing gate at the cap still stops, and the gate wins when it passes', async () => {

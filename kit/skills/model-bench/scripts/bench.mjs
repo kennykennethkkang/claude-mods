@@ -122,13 +122,15 @@ export const runEnv = (extra = {}, from = process.env) => ({ ...Object.fromEntri
   /^(ANTHROPIC|CLAUDE|OPENAI|CODEX)_/.test(k) || !/(SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|_KEY$|^AWS_)/i.test(k))), ...extra })
 
 // Load guard: hold new claude runs while the Mac is overloaded (1-minute load over 2x cores).
+let held = 0
+const loadNow = () => `(${os.loadavg()[0].toFixed(0)} on ${os.cpus().length} cores)`
 async function loadOk() {
   let told = false
   while (os.loadavg()[0] > os.cpus().length * 2) {
-    if (!told) { console.error(`held for load (${os.loadavg()[0].toFixed(0)} on ${os.cpus().length} cores)`); told = true }
+    if (!told) { console.error(`held for load ${loadNow()}`); told = true; held++ }
     await new Promise(r => setTimeout(r, 15e3))
   }
-  if (told) console.error('load dropped, going on')
+  if (told) { held--; console.error('load dropped, going on') }
 }
 
 // input goes over stdin so big judge prompts never hit the argv limit
@@ -350,6 +352,8 @@ function report() {
 
 if (IS_MAIN) {
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { for (const [p, cwd] of live) killTree(p, cwd); process.exit(code) })
+// Switchboard stops a background job after 30 minutes with no output
+setInterval(() => console.error(`still going: ${held} held for load${held ? ` ${loadNow()}` : ''}, ${live.size} running`), 600e3).unref()
 fs.mkdirSync(OUT, { recursive: true })
 fs.mkdirSync(RUNS, { recursive: true })
 // --rescore re-judges finished rubric runs from their kept run dirs, no new sessions

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { guardTarget, guardCandidate, diffLines, decide, loadTasks, parsePass, MIN_APPROVED, runsFor, merge } from './self-improve.mjs'
@@ -147,4 +149,38 @@ test('parsePass rejects a verdict whose length does not match the checklist', ()
   assert.equal(parsePass('{"pass":[true,false]}', 3), null)
   assert.equal(parsePass('no json here', 2), null)
   assert.equal(parsePass('{"pass": oops}', 2), null)
+})
+
+// the script on a stand-in kit file, home folder and claude that never answers
+const setup = t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'si-test-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  for (const d of ['bin', 'kit/agents']) fs.mkdirSync(path.join(root, d), { recursive: true })
+  fs.writeFileSync(path.join(root, 'bin/claude'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 })
+  for (const f of ['kit/agents/ops.md', 'lessons.md']) fs.writeFileSync(path.join(root, f), 'x\n')
+  return {
+    args: [fileURLToPath(new URL('self-improve.mjs', import.meta.url)), '--target', path.join(root, 'kit/agents/ops.md'), '--lessons', path.join(root, 'lessons.md')],
+    env: { ...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, PATH: `${path.join(root, 'bin')}:${process.env.PATH}` },
+  }
+}
+
+for (const [name, load, line] of [
+  ['held for load', 9999, /^still going: 1 held for load \(9999 on \d+ cores\), 0 running$/gm],
+  ['going', 0, /^still going: 0 held for load, 1 running$/gm],
+]) test(`keeps printing while a run is ${name}`, { timeout: 20e3, skip: process.platform === 'win32' }, async t => {
+  const { args, env } = setup(t)
+  // timers under Switchboard's 30 minute silence limit run 1000 times faster
+  const pre = `data:text/javascript,import os from "node:os"; os.loadavg = () => [${load}, 0, 0]; const every = setInterval; globalThis.setInterval = (f, ms) => every(f, ms < 18e5 ? ms / 1000 : ms)`
+  const p = spawn('node', ['--import', pre, ...args], { env, detached: true, stdio: ['ignore', 'ignore', 'pipe'] })
+  t.after(() => process.kill(-p.pid, 'SIGKILL'))
+  let err = ''
+  p.stderr.on('data', d => { err += d })
+  const end = Date.now() + 10e3
+  while ((err.match(line) || []).length < 2 && Date.now() < end) await new Promise(r => setTimeout(r, 50))
+  assert.ok((err.match(line) || []).length > 1, err)
+})
+
+test('--dry-run ends by itself', t => {
+  const { args, env } = setup(t)
+  assert.equal(spawnSync('node', [...args, '--dry-run'], { env, timeout: 15e3 }).status, 0)
 })

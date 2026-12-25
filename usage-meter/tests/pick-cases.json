@@ -78,7 +78,7 @@
    "files": 2
   },
   "expect": {
-   "model": "haiku",
+   "model": "sonnet",
    "effort": "medium",
    "ultracode": false,
    "ultrathink": false
@@ -383,7 +383,7 @@
    "files": 1
   },
   "expect": {
-   "model": "haiku",
+   "model": "sonnet",
    "effort": "medium",
    "ultracode": false,
    "ultrathink": false

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { pickRun } from '../hooks/model.ts'
+import { pickRun, roleModels } from '../hooks/model.ts'
 import raw from './pick-cases.ts'
 
 type Case = { n: number; input: Parameters<typeof pickRun>[0]; expect: { model: string; effort: string; ultracode: boolean; ultrathink: boolean } }
@@ -40,6 +40,14 @@ test('clamps: haiku never runs xhigh, fable needs the hardest tasks, max needs u
   expect(pickRun({ role: 'engineer', ai: 'claude', text: hard }).effort).not.toBe('max')
   const ops = pickRun({ role: 'ops', ai: 'claude', text: hard })
   expect(['low', 'medium', 'high']).toContain(ops.effort)
+})
+
+test('qa never runs below its role file, and risk still takes it to opus', () => {
+  const qa = (base: string | undefined, text: string) => pickRun({ role: 'qa', ai: 'claude', base, text }).model
+  const risky = 'review the auth refresh change'
+  expect([qa(undefined, 'review it'), qa('sonnet', 'review it'), qa('opus', 'review it'), qa('haiku', 'review it')]).toEqual(['sonnet', 'sonnet', 'opus', 'haiku'])
+  expect([qa('haiku', risky), qa('sonnet', risky), qa('fable', risky)]).toEqual(['opus', 'opus', 'opus'])
+  expect([roleModels('qa', 'sonnet'), roleModels('qa', 'opus')]).toEqual([['sonnet', 'opus'], ['opus']])
 })
 
 test('a role with its own base keeps it when nothing moves it', () => {

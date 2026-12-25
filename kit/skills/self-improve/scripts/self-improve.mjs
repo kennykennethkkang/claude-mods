@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { gainOf, gainText, perItem } from './gain.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const SKILL = path.dirname(HERE)
@@ -47,8 +48,6 @@ export function diffLines(a, b) {
 export const MIN_APPROVED = 30
 // held-out runs so a candidate passing 80% still reaches MIN_APPROVED; exactly 30 judged would demand a perfect run
 export const runsFor = items => Math.max(1, Math.ceil(MIN_APPROVED / (0.8 * items)))
-// passes per checklist item, summed over repeated runs
-const perItem = t => { const n = t.items || t.pass.length, c = new Array(n).fill(0); t.pass.forEach((p, i) => { if (p) c[i % n]++ }); return c }
 
 // judged runs -> one row per task and side, pass arrays joined in run order
 export function merge(judged) {
@@ -63,22 +62,6 @@ export function merge(judged) {
 
 // one run flipping is judge noise (the identical rules.md "regressed" in 91% of 90 run splits); with 2+ runs an item must drop by 2
 const dropOf = t => Math.min(2, t.pass.length / (t.items || t.pass.length))
-// Mean pass-rate change per checklist item with its 95% interval, paired by item. Items of one task move together, so the real interval is somewhat wider.
-function gainOf(base, cand) {
-  const runs = t => t.pass.length / (t.items || t.pass.length)
-  const diffs = Object.keys(base).filter(id => cand[id]).flatMap(id => { const c = perItem(cand[id]); return perItem(base[id]).map((n, k) => (c[k] || 0) / runs(cand[id]) - n / runs(base[id])) })
-  const n = diffs.length
-  if (n < 3) return undefined
-  const mean = diffs.reduce((a, x) => a + x, 0) / n
-  const se = Math.sqrt(diffs.reduce((a, x) => a + (x - mean) ** 2, 0) / (n - 1) / n)
-  // no spread, nothing to say about chance
-  if (se < 1e-9) return undefined
-  // Student's t for n - 1 degrees of freedom, within 0.06 from 3 items up
-  const t = 1.96 + 2.4 / (n - 2)
-  return { mean, low: mean - t * se, high: mean + t * se, items: n }
-}
-const points = x => Math.round(100 * x)
-const gainText = g => g ? `, gain ${points(g.mean)} points (95%: ${points(g.low)} to ${points(g.high)})${g.low > 0 || !points(g.mean) ? '' : ', could be chance'}` : ''
 // side: { [taskId]: { pass: [bool], items, turns, cost } }; pass holds every run back to back, items long each
 export function decide(base, cand, margin = 0.1, minApproved = MIN_APPROVED) {
   const rate = s => { const all = Object.values(s).flatMap(t => t.pass); return all.length ? all.filter(Boolean).length / all.length : 0 }
@@ -108,15 +91,16 @@ export function loadTasks(target) {
   return JSON.parse(fs.readFileSync(path.join(EVALS, 'tasks.json'), 'utf8')).filter(t => t.target === role)
 }
 
-let spent = 0
+let spent = 0, held = 0, going = 0
+const loadNow = () => `(${os.loadavg()[0].toFixed(0)} on ${os.cpus().length} cores)`
 // Load guard: hold new claude runs while the Mac is overloaded (1-minute load over 2x cores).
 async function loadOk() {
   let told = false
   while (os.loadavg()[0] > os.cpus().length * 2) {
-    if (!told) { console.error(`held for load (${os.loadavg()[0].toFixed(0)} on ${os.cpus().length} cores)`); told = true }
+    if (!told) { console.error(`held for load ${loadNow()}`); told = true; held++ }
     await new Promise(r => setTimeout(r, 15e3))
   }
-  if (told) console.error('load dropped, going on')
+  if (told) { held--; console.error('load dropped, going on') }
 }
 // prompt goes on stdin: variadic flags like --disallowedTools would swallow a trailing arg
 async function claude(args, cwd, budget, prompt) {
@@ -125,10 +109,12 @@ async function claude(args, cwd, budget, prompt) {
   if (spent >= budget) throw new Error(`budget $${budget} used`)
   return new Promise((res, rej) => {
     const c = spawn('claude', ['-p', '--output-format', 'json', '--setting-sources', 'project', '--strict-mcp-config', ...args], { cwd, env: { ...process.env, CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } })
+    going++
     let s = ''
     c.stdout.on('data', d => (s += d)); c.stderr.on('data', d => (s += d))
     c.stdin.end(prompt)
     c.on('close', () => {
+      going--
       if (/hit your/i.test(s)) return rej(new Error('usage limit hit, stopping'))
       try { const j = JSON.parse(s.slice(s.indexOf('{'))); spent += j.total_cost_usd || 0; res(j) } catch { rej(new Error('bad claude output: ' + s.slice(0, 300))) }
     })
@@ -224,4 +210,8 @@ async function main() {
   console.log(verdict.accept ? `ACCEPT: file ${path.join(run, 'candidate.diff')} with todo_add for Kenneth to merge` : 'REJECT: ' + verdict.why)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch(e => { console.error(e.message); process.exit(1) })
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // Switchboard stops a background job after 30 minutes with no output
+  setInterval(() => console.error(`still going: ${held} held for load${held ? ` ${loadNow()}` : ''}, ${going} running`), 600e3).unref()
+  main().catch(e => { console.error(e.message); process.exit(1) })
+}
