@@ -136,16 +136,17 @@ test('snap refreshes only for changes, active agents, or the 30 second countdown
   expect(panePollDue(25, true)).toBe(true)
 })
 
-function pollHarness(initialAgents: object[]) {
+function pollHarness(initialAgents: object[], files: Record<string, string> = {}) {
   const hooks = new Map<string, (...args: any[]) => unknown>()
   const values = new Map<string, unknown>([['placed', false], ['snap', SNAP]])
   let timer: (() => void) | undefined, polls = 0, panesPresent = true, agents = initialAgents
+  const listed: string[] = []
   const $ = {
     clock: { now: async () => NOW, every: (_ms: number, fn: () => void) => { timer = fn } },
     command: { register: async () => undefined },
     ui: { open: () => new Promise(() => {}), panes: async () => panesPresent ? [{ id: 'side', isPlaced: false }] : [] },
     env: { get: async () => '/u' }, session: { id: async () => 'chat' },
-    fs: { stat: async () => ({ size: 0, mtimeMs: 0 }), read: async () => '', list: async () => [] },
+    fs: { stat: async (p: string) => ({ size: files[p]?.length ?? 0, mtimeMs: 0 }), read: async (p: string) => files[p] ?? '', list: async (p: string) => { listed.push(p); return [] } },
     agent: { list: async () => { polls++; return agents } },
     state: {
       get: async (a: { key: string }) => ({ value: a.key === 'snap' ? { shape: 'snap-1', value: values.get(a.key) } : { value: values.get(a.key) }, version: 1 }),
@@ -155,7 +156,7 @@ function pollHarness(initialAgents: object[]) {
   }
   registerPane(((event: string, hook: (...args: any[]) => unknown) => { hooks.set(event, hook) }) as never)
   return {
-    $,
+    $, listed, values,
     get polls() { return polls },
     set panesPresent(value: boolean) { panesPresent = value },
     set agents(value: object[]) { agents = value },
@@ -181,6 +182,18 @@ test('activity polls only when quiet, then wakes one poll', async () => {
   await h.activity()
   await flushPoll()
   expect(h.polls).toBe(before + 1)
+})
+
+test('a poll opens this chat\'s two pick files by name and lists nothing', async () => {
+  const picks = '/u/.claude/switchboard/smart-picks.d/chat-'
+  const row = (kind: string, pick: string) => JSON.stringify({ t: 'pick', at: 1, session: 'chat', kind, task: 'fix', pick, key: `${kind}:1` }) + '\n'
+  const h = pollHarness([], { [`${picks}select.jsonl`]: row('ponytail', 'lite'), [`${picks}meter.jsonl`]: row('model', 'haiku') })
+  await h.start()
+  h.timer()()
+  for (let i = 0; i < 20; i++) await flushPoll()
+  expect(JSON.stringify(h.values.get('snap'))).toMatch(/"ponytail":"lite"/)
+  expect(JSON.stringify(h.values.get('snap'))).toMatch(/"model":"haiku"/)
+  expect(h.listed).toEqual([])
 })
 
 test('failed and idle agents do not keep quiet polling awake or survive pane close', async () => {

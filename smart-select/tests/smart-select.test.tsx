@@ -162,20 +162,21 @@ test('the tail keeps this session, merges finals, ignores bad lines', () => {
   expect(told({ task: 'fix', pick: 'off', why: 'x' })).toMatch(/off for this fix task/)
 })
 
-type Rig = { files: Map<string, string>; contexts: Array<readonly string[] | undefined> }
+type Rig = { files: Map<string, string>; contexts: Array<readonly string[] | undefined>; listed: string[] }
 function rig(on: never, init: Record<string, string> = {}, env: Record<string, string> = {}): Rig {
   const files = new Map(Object.entries(init))
   const contexts: Rig['contexts'] = []
+  const listed: string[] = []
   const h = on as (ev: string, fn: (...a: never[]) => unknown) => void
   mock.env(on, { HOME: '/u', CLAUDE_PROJECT_DIR: '/u/proj', ...env })
   h('session.id', () => ({ value: 's1' }))
   h('session.cwd', () => ({ value: '/u/proj' }))
   h('clock.now', (() => ({ value: 1_000 })) as never)
   h('fs.read', ((_: unknown, e: { path: string }) => (files.has(e.path) ? { value: files.get(e.path) } : Promise.reject(new Error('missing')))) as never)
-  h('fs.list', ((_: unknown, e: { path: string }) => ({ value: [...files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })) })) as never)
+  h('fs.list', ((_: unknown, e: { path: string }) => (listed.push(e.path), { value: [...files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })) })) as never)
   h('fs.write', ((_: unknown, e: { path: string; text: string }) => { files.set(e.path, e.text); return { value: undefined } }) as never)
   h('prompt.submit', ((_: unknown, e: { text: string; context?: readonly string[] }) => { contexts.push(e.context); return { text: e.text } }) as never)
-  return { files, contexts }
+  return { files, contexts, listed }
 }
 const OWN = '/u/.claude/switchboard/smart-picks.d/s1-select.jsonl'
 const rows = (r: Rig) => (r.files.get(OWN) ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l))
@@ -287,6 +288,8 @@ test('the band shows the pick with a Smart button and stacks over another mod\'s
   expect(row?.text).not.toContain('why')
   expect(await ui.find({ type: 'Button', label: 'Smart' })).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /other row/ }))?.text).toBe('other row')
+  // smart-picks.d keeps a file per chat ever run; only this chat's two are opened.
+  expect(r.listed).toEqual([])
   await ui.unmount()
 })
 

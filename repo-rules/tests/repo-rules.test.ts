@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CLAIM_MS, EM, addsEmDash, bashRule, claimFile, heldBy, inWorkbench, isProse, isUnder, needsLog, parseClaims, proseNote, release, rootsFor, stamp } from '../hooks/register.ts'
+import { CLAIM_MS, EM, addsEmDash, bashRule, claimFile, heldBy, inWorkbench, isProse, isUnder, needsLog, parseClaims, proseNote, release, renameArgv, rootsFor, stamp } from '../hooks/register.ts'
 
 test('bash rules', () => {
   expect(bashRule('git commit -m "x"')?.why).toMatch(/himself/)
@@ -9,6 +9,25 @@ test('bash rules', () => {
   expect(bashRule('npx prettier --write app/page.tsx')?.why).toMatch(/rewraps/)
   expect(bashRule('git status && git diff --stat')).toBeUndefined()
   expect(bashRule('npx prettier --check app')).toBeUndefined()
+})
+
+test('a commit or push is seen past any flags git takes first', () => {
+  for (const c of [
+    'git --no-pager commit -m x', 'git -C "/a b" commit -m x', "git -C '/a b' push", 'git -C /a\\ b commit -m x', 'git -c user.name="A B" commit -m x',
+    'git -P -c "user.name=A B" -C x push', 'git --git-dir=/x/.git --work-tree "/a b" commit -am x', 'git --git-dir /x/.git push', "git -C it's commit",
+  ]) expect(bashRule(c)?.why ?? `allowed: ${c}`).toMatch(/^Kenneth commits and pushes/)
+  for (const c of [
+    'git --no-pager log --grep push', 'git -C "/a b" log --grep commit', 'git -c push.default=current status', 'git -C push status', 'git -C commit status',
+    'git --no-pager diff commit..HEAD', 'git --version; echo push',
+  ]) expect(bashRule(c)?.why).toBeUndefined()
+})
+
+test('a long run of git flags is checked quickly', () => {
+  for (const s of ['-c a="b" ', '-C "a ', '--no-pager ', "-c 'a'\"b\" ", '-c \\ ', '--git-dir ', '--git-dir="a']) {
+    const t = performance.now()
+    bashRule(`git ${s.repeat(3000)}`)
+    expect(performance.now() - t).toBeLessThan(1500)
+  }
 })
 
 test('a chat cannot press the hub git buttons', () => {
@@ -122,7 +141,7 @@ const CLAIMS = claimFile('/Users/k', APP)
 const NOW = 50 * CLAIM_MS
 
 // An in-memory disk under the hook; process.run plays mv.
-function disk(on: any, files: Record<string, string>, writes: string[] = [], failures: string[] = []) {
+function disk(on: any, files: Record<string, string>, writes: string[] = [], failures: string[] = [], argvs: string[][] = []) {
   files[`${APP}/.git`] ??= ''
   files[`${WT}/.git`] ??= 'gitdir: x'
   on('tool.call', () => ({ result: {} }))
@@ -138,6 +157,7 @@ function disk(on: any, files: Record<string, string>, writes: string[] = [], fai
   on('fs.read', (_: unknown, e: { path: string }) => (e.path in files ? { value: files[e.path] } : { deny: 'ENOENT' }))
   on('fs.write', (_: unknown, e: { path: string; text: string }) => { writes.push(e.path); files[e.path] = e.text; return { value: undefined } })
   on('process.run', (_: unknown, e: { argv: string[] }) => {
+    argvs.push(e.argv)
     const failure = failures.shift()
     if (failure) return { value: { exitCode: 1, stdout: '', stderr: failure, isStdoutTruncated: false, isStderrTruncated: false } }
     const [from, to] = e.argv.slice(-2)
@@ -216,6 +236,22 @@ test('claims are written to a temp file and renamed in place', async ($, on) => 
   expect(writes.every(w => w !== CLAIMS)).toBe(true)
   expect(Object.keys(files).some(f => f.endsWith('.tmp'))).toBe(false)
   expect(JSON.parse(files[CLAIMS])[`${APP}/a.ts`].session).toBe('me')
+})
+
+test('the rename is mv on macOS and Linux', async ($, on) => {
+  const argvs: string[][] = []
+  disk(on, {}, [], [], argvs)
+  await $.tool.call({ tool: 'Write', file_path: `${APP}/a.ts`, content: 'x' })
+  expect(argvs.map(a => a.slice(0, -2))).toEqual([['mv', '-f']])
+  expect(argvs[0].at(-1)).toBe(CLAIMS)
+})
+
+test('the rename is node on Windows, which has no mv', () => {
+  for (const home of ['C:\\Users\\k', 'd:/k', '\\\\server\\k']) {
+    const file = claimFile(home, 'C:/app')
+    expect(renameArgv(`${file}.tmp`, file)[0]).toBe('node')
+    expect(renameArgv(`${file}.tmp`, file).slice(-2)).toEqual([`${file}.tmp`, file])
+  }
 })
 
 test('a Windows rename lock gets one retry', async ($, on) => {

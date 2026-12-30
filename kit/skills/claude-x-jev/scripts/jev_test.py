@@ -84,6 +84,15 @@ class LocalOnly(unittest.TestCase):
         self.assertEqual(out["usage"]["cost"], 0)
         self.assertEqual(urls, [jev.LOCAL_URL + "/api/chat"])
 
+    def test_the_model_leaves_soon_while_memory_is_low(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "memory.json")
+            self.assertEqual(jev.keep_alive(1000, f), "5m")
+            for text, want in (('{"low": true, "at": 900000}', "20s"), ('{"low": true, "at": 600000}', "5m"), ('{"low": false, "at": 900000}', "5m"), ("[]", "5m"), ("{broken", "5m")):
+                with open(f, "w") as fh:
+                    fh.write(text)
+                self.assertEqual(jev.keep_alive(1000, f), want, text)
+
     def test_gate_leaves_the_prompt_in_place(self):
         args = mock.Mock(preset="tool-gate", hook=True)
         with mock.patch.object(jev, "LOCAL", True), mock.patch.object(jev, "load_preset", lambda p: {"questions": {}}), redirect_stderr(io.StringIO()):

@@ -1,6 +1,11 @@
 // The status line's one row, from the JSON Claude Code pipes to it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { line } from './statusline.mjs'
 
 const plain = s => s.replace(/\x1b\[[0-9;]*m/g, '')
@@ -40,4 +45,32 @@ test('tones the limits the same way', () => {
 
 test('ends with the branch when there is one', () => {
   assert.equal(plain(line({ model: { display_name: 'M' } }, {}, NOW, 'MVP-main')), 'M · MVP-main')
+})
+
+test('the branch shows in a repo, a folder inside it, a worktree and a submodule', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kit-branch-'))
+  const put = (path, text) => { mkdirSync(join(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), text) }
+  const branch = dir => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./statusline.mjs', import.meta.url))], { encoding: 'utf8', env: { HOME: root }, input: JSON.stringify({ model: { display_name: 'M' }, workspace: { current_dir: join(root, dir) } }) })
+    return plain(r.stdout).trim()
+  }
+  try {
+    put('app/.git/HEAD', 'ref: refs/heads/main\n')
+    put('app/src/deep/a.ts', '')
+    put('app/.git/worktrees/w1/HEAD', 'ref: refs/heads/feat/one\n')
+    put('app/.claude/worktrees/w1/.git', `gitdir: ${join(root, 'app/.git/worktrees/w1')}\n`)
+    put('app/.claude/worktrees/w1/src/a.ts', '')
+    put('app/.git/modules/sub/HEAD', 'ref: refs/heads/sub-main\n')
+    put('app/sub/.git', 'gitdir: ../.git/modules/sub\n')
+    put('app/loose/.git', 'gitdir: /nowhere\n')
+    put('detached/.git/HEAD', '0123456789abcdef0123456789abcdef01234567\n')
+    put('plain/a.txt', '')
+    assert.equal(branch('app'), 'M · main')
+    assert.equal(branch('app/src/deep'), 'M · main')
+    assert.equal(branch('app/.claude/worktrees/w1'), 'M · feat/one')
+    assert.equal(branch('app/.claude/worktrees/w1/src'), 'M · feat/one')
+    assert.equal(branch('app/sub'), 'M · sub-main')
+    // A broken link shows nothing, never the outer repo's branch.
+    for (const d of ['app/loose', 'detached', 'plain']) assert.equal(branch(d), 'M', d)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

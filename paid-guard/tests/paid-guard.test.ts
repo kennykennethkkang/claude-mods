@@ -20,6 +20,36 @@ test('spots paid calls', () => {
   expect(spendOf('Bash', { command: 'curl -X POST https://stitch.googleapis.com/v1/projects' })?.key).toBe('stitch')
 })
 
+test('an AWS change is seen with quoted flags, continued lines and every change verb', () => {
+  for (const c of [
+    'aws --profile "prod" ec2 run-instances', 'aws --profile "my prod" ec2 run-instances', "aws --profile 'my prod' ec2 run-instances", 'aws --profile="my prod" ec2 run-instances',
+    'aws ec2 \\\n  run-instances --image-id x', 'aws \\\n  --profile "p" \\\n  ec2 run-instances', 'aws "ec2" "run-instances"', 'aws s3 "rm" s3://b/x',
+    'bash -c "aws s3 ls" && bash -c "aws ec2 run-instances"', "sh -c 'aws s3 ls' ; sh -c 'aws ec2 run-instances'", 'bash -c "aws --profile \\"my prod\\" ec2 run-instances"',
+    'aws ec2 allocate-address', 'aws ec2 request-spot-instances', 'aws autoscaling set-desired-capacity --desired-capacity 9', 'aws cloudformation execute-change-set --change-set-name x',
+    'aws route53 change-resource-record-sets', 'aws ec2 release-address', 'aws lambda publish-version', 'aws lambda add-permission', 'aws lambda remove-permission', 'aws sns publish --message x',
+    'aws ssm send-command', 'aws sqs purge-queue', 'aws ec2 authorize-security-group-ingress', 'aws iam tag-role', 'aws kms schedule-key-deletion', 'aws batch submit-job', 'aws dynamodb batch-write-item',
+    'aws dynamodb transact-write-items', 'aws cognito-idp admin-delete-user', 'aws ec2 disassociate-address', 'aws elasticache increase-replica-count', 'aws rds promote-read-replica', 'aws redshift resize-cluster',
+  ]) expect(spendOf('Bash', { command: c })?.key ?? `free: ${c}`).toBe('aws')
+  expect(spendOf('mcp__plugin_aws-core_aws-mcp__aws___call_aws', { cli_command: 'aws --profile "my prod" ec2 run-instances' })?.key).toBe('aws')
+})
+
+test('AWS reads stay free, whatever their values are called', () => {
+  for (const c of [
+    'aws ec2 describe-instances --filters "Name=tag:x,Values=set-a" --query "Reservations[].{a: b, start: c}"', 'aws --profile "my prod" s3 ls', 'aws lambda get-function --function-name send-email',
+    'aws iam list-roles --path-prefix "/add-ons/"', 'aws s3api head-object --bucket b --key release-notes.md', 'aws ec2 wait instance-running --instance-ids i-1', 'aws sts get-caller-identity',
+    'aws sts assume-role --role-arn a --role-session-name tag-x', 'aws help', 'aws ec2 help', 'aws configure set region us-east-1', 'aws configure list', 'aws --profile p batch describe-jobs', 'aws --profile p transfer list-servers',
+    'aws dynamodb batch-get-item --request-items file://x', 'aws dynamodb transact-get-items', 'aws cognito-idp admin-get-user --username add-x', 'aws logs filter-log-events --log-group-name publish-log', 'aws \\\n s3 ls', 'npm run aws', 'cp a aws',
+  ]) expect(spendOf('Bash', { command: c })?.key ?? 'free').toBe('free')
+})
+
+test('a long run of aws words and quotes is checked quickly', () => {
+  for (const s of ['aws ', 'aws "', "aws '", 'aws "a" ', "aws 'a\"", 'aws --a "b c" ', '--a b ', 'aws \\\n']) {
+    const t = performance.now()
+    spendOf('Bash', { command: `aws ${s.repeat(3_000)}` })
+    expect(performance.now() - t).toBeLessThan(1500)
+  }
+})
+
 test('leaves free calls alone', () => {
   expect(spendOf('Bash', { command: 'aws ec2 describe-instances' })).toBeUndefined()
   expect(spendOf('Bash', { command: 'aws --profile prod s3 ls s3://b' })).toBeUndefined()
@@ -50,7 +80,6 @@ function engine(on: Parameters<Parameters<typeof test>[1]>[1], files: Record<str
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? HOME : o.env?.[e.name] }))
   on('fs.read', (_, e) => (e.path in files ? { value: files[e.path] } : { deny: 'ENOENT' }))
   on('fs.write', (_, e) => { files[e.path] = e.text; return { value: undefined } })
-  on('fs.list', () => ({ value: [] }))
   on('session.cwd', () => ({ value: '/p' }))
   on('session.id', () => ({ value: 's' }))
   // The 4 s limit check timer never fires here.
@@ -194,7 +223,6 @@ test('a limit check that never answers times out and asks', async ($, on) => {
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? HOME : e.name === 'BLAND_API_KEY' ? 'org_test' : undefined }))
   on('fs.read', () => ({ deny: 'ENOENT' }))
   on('fs.write', () => ({ value: undefined }))
-  on('fs.list', () => ({ value: [] }))
   on('session.cwd', () => ({ value: '/p' }))
   on('session.id', () => ({ value: 's' }))
   on('clock.sleep', () => ({ value: undefined }))

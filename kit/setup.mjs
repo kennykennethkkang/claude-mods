@@ -21,7 +21,14 @@ const KIT = dirname(fileURLToPath(import.meta.url))
 const CLAUDE = join(homedir(), '.claude')
 const CODEX = join(homedir(), '.codex')
 const flags = new Set(process.argv.slice(2))
-const readJson = (p, fallback) => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return fallback } }
+// Reading a file that does not parse as empty would write over everything in it, so that stops the run.
+const readJson = (p, fallback) => {
+  if (!existsSync(p)) return fallback
+  try { return JSON.parse(readFileSync(p, 'utf8')) } catch {
+    console.error(`${p} does not parse as JSON, so it was left alone. Fix it and run this again.`)
+    process.exit(1)
+  }
+}
 // The first backup is the one worth keeping: a later run would only copy the kit's own output over it.
 const backupOnce = path => { if (existsSync(path) && !existsSync(`${path}.before-kit`)) { copyFileSync(path, `${path}.before-kit`); console.log(`> kept the old ${path} as ${path}.before-kit`) } }
 const list = dir => (existsSync(dir) ? readdirSync(dir).filter(n => !n.startsWith('.')) : [])
@@ -108,6 +115,8 @@ async function setup(dry) {
     console.error('No manifest.json here: run node kit/setup.mjs --export on the machine you are copying from, then push the kit.')
     process.exit(1)
   }
+  // Before anything installs.
+  if (!dry) for (const p of [join(CLAUDE, 'settings.json'), join(CODEX, 'hooks.json')]) readJson(p)
   let vsix = newestVsix(list(KIT))
   if (!dry && !vsix) vsix = await downloadLatestVsix()
   const steps = planSetup(m, { kit: KIT.replace(/\\/g, '/'), vsix, kitSkills: listDirs(join(KIT, 'skills')) })
@@ -246,8 +255,7 @@ function installCodexHooks() {
   if (!existsSync(CODEX)) { console.log(`> skip Codex hooks: ${CODEX} not installed`); return }
   const path = join(CODEX, 'hooks.json')
   const node = spawnSync('/bin/sh', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout?.trim() || process.execPath
-  const cfg = readJson(path, undefined)
-  if (existsSync(path) && !cfg) { console.log(`> skip Codex hooks: ${path} does not parse`); return }
+  const cfg = readJson(path, {})
   // A plain JS copy outside the repo: runs on any Node and survives the repo moving.
   // source.json lets the copy rebuild itself when the repo's files are newer.
   if (!nodeModule.stripTypeScriptTypes) { console.log(`> skip Codex hooks: setup needs Node 22.13 or later to build them, found ${process.version}`); return }
@@ -257,7 +265,7 @@ function installCodexHooks() {
     writeFileSync(join(guard, rel), text)
   }
   writeFileSync(join(guard, 'source.json'), `${JSON.stringify({ root: join(KIT, '..') })}\n`)
-  const next = mergeCodexHooks(cfg ?? {}, `"${node}" "${join(guard, 'codex-hooks.mjs')}"`)
+  const next = mergeCodexHooks(cfg, `"${node}" "${join(guard, 'codex-hooks.mjs')}"`)
   backupOnce(path)
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`)
   JSON.parse(readFileSync(path, 'utf8'))
@@ -267,9 +275,10 @@ function installCodexHooks() {
 /** Bypass mode and the deny list, for when only permissions should change. */
 function applyPermissions() {
   const path = join(CLAUDE, 'settings.json')
+  const settings = readJson(path, {})
   mkdirSync(CLAUDE, { recursive: true })
   backupOnce(path)
-  writeFileSync(path, `${JSON.stringify(withDeny(readJson(path, {})), null, 2)}\n`)
+  writeFileSync(path, `${JSON.stringify(withDeny(settings), null, 2)}\n`)
   console.log(`> permissions set in ${path}`)
 }
 

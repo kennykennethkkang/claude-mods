@@ -461,13 +461,6 @@ function hubFor(home, cwd) {
   return best
 }
 
-/** Tells the hub window for this folder what the guard did; silent when none holds it. */
-async function reportHub(home, cwd, action, detail, sessionId) {
-  const best = hubFor(home, cwd)
-  if (!best) return
-  await withTimeout(2000, () => fetch(`http://127.0.0.1:${best.port}/hub`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: best.token, kind: 'guard', mod: 'paid-guard', action, detail, sessionId }) }))
-}
-
 /**
  * paid-guard for a Codex PreToolUse payload: a refusal reason, or undefined to let it run. A call that needs Kenneth is refused once
  * with the question to ask; the retry within ten minutes goes through (a speed bump like the hub's edit guard, since a hook cannot ask).
@@ -505,14 +498,12 @@ export async function paidGuard(p, { home = homedir(), now = Date.now(), fetch: 
     else if (cap.left !== undefined && cap.left < FLOOR) why = `This call is ${spend.what}. Only $${cap.left.toFixed(2)} of its limit is left. Run it?`
   }
   const cwd = p.cwd ?? ''
-  if (!why) { count(); await reportHub(home, cwd, 'allowed', `${spend.what} (auto)`, sid); return undefined }
+  if (!why) { count(); return undefined }
   if (pending[mark] && now - pending[mark] < PENDING_MS) {
     delete pending[mark]; save('paid-pending.json', pending); count()
-    await reportHub(home, cwd, 'allowed', `${spend.what} (retry after asking)`, sid)
     return undefined
   }
   save('paid-pending.json', { ...Object.fromEntries(Object.entries(pending).filter(([, at]) => now - at < PENDING_MS)), [mark]: now })
-  await reportHub(home, cwd, 'asked', spend.what, sid)
   return `paid-guard: ${why} Ask Kenneth with mcp__switchboard__ask (options: Allow once, Deny). If he allows, run the same call again; if he denies, do not.`
 }
 

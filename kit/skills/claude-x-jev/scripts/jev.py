@@ -69,6 +69,7 @@ def _real_home():
 # the user record, not HOME or another env var: paid-guard lets jev.py runs through on this file's word,
 # so a command must not point it at a file of its own
 TESTING = os.path.join(_real_home(), ".claude", "switchboard", "testing")
+MEMORY = os.path.join(_real_home(), ".claude", "switchboard", "memory.json")
 LOCAL_URL = os.environ.get("JEV_LOCAL_URL", "http://127.0.0.1:11434")
 LOCAL_MODEL = os.environ.get("JEV_LOCAL_MODEL", "qwen3:4b-instruct-2507-q4_K_M")
 LOCAL_CTX = 8192  # 16 GB Mac: half the KV cache of 16k, and a crowd-ab item is about 1.5k tokens
@@ -325,8 +326,19 @@ def local_answers(logprobs, questions):
     return answers
 
 
+def keep_alive(now=None, file=MEMORY):
+    """How long Ollama keeps the 3 GB model after a call: its usual 5 min, 20 s while Switchboard says this computer is nearly out of memory."""
+    try:
+        with open(file, encoding="utf-8") as fh:
+            m = json.load(fh)
+        low = m.get("low") is True and (now or time.time()) - m["at"] / 1000 < 300
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        low = False
+    return "20s" if low else "5m"
+
+
 def local_decide(state, questions, timeout):
-    body = {"model": LOCAL_MODEL, "stream": False, "logprobs": True, "top_logprobs": 20,
+    body = {"model": LOCAL_MODEL, "stream": False, "keep_alive": keep_alive(), "logprobs": True, "top_logprobs": 20,
             "options": {"temperature": 0, "num_predict": 3 * len(questions) + 8, "num_ctx": LOCAL_CTX},
             "messages": [{"role": "system", "content": local_prompt(questions)}, {"role": "user", "content": local_state(state)}]}
     out = post_json(LOCAL_URL + "/api/chat", body, "", timeout)

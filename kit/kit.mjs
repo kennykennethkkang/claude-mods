@@ -151,7 +151,8 @@ export function withDeny(settings) {
 }
 
 /** The machine's one Remote Control server, started in ~/Documents/GitHub. */
-export const RC_NAME = 'Mac'
+export const rcName = (platform = process.platform) => (platform === 'win32' ? 'Windows' : 'Mac')
+export const RC_NAME = rcName()
 /** same-dir: phone chats start in the GitHub folder and can work in any repo under it. Bypass sets every phone chat's mode. */
 export const rcArgs = () => ['remote-control', '--name', RC_NAME, '--spawn', 'same-dir', '--permission-mode', 'bypassPermissions']
 /** Pids of per-repo servers from before the single one, from `pgrep -lf "remote-control --name"` output. */

@@ -3,9 +3,9 @@
 // compaction point, the 5 hour and weekly limits with their resets, and the
 // chat's cost, then the branch. In settings.json:
 //   "statusLine": { "type": "command", "command": "node <this file>" }
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const DIM = '\x1b[2m', AMBER = '\x1b[33m', RED = '\x1b[31m', RESET = '\x1b[0m'
@@ -45,6 +45,20 @@ export function line(input, settings, now = Date.now(), branch) {
   return parts.join(SEP)
 }
 
+// From the nearest .git up; in a worktree or submodule that is a file naming the real folder.
+function branchOf(start) {
+  let dir = resolve(start)
+  while (!existsSync(join(dir, '.git'))) {
+    if (dirname(dir) === dir) return undefined
+    dir = dirname(dir)
+  }
+  try {
+    let git = join(dir, '.git')
+    if (statSync(git).isFile()) git = resolve(dir, /^gitdir: (.+)$/m.exec(readFileSync(git, 'utf8'))[1].trim())
+    return /^ref: refs\/heads\/(.+)$/m.exec(readFileSync(join(git, 'HEAD'), 'utf8'))?.[1]
+  } catch { return undefined }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let settings = {}
   try { settings = JSON.parse(readFileSync(join(homedir(), '.claude', 'settings.json'), 'utf8')) } catch { /* defaults */ }
@@ -52,8 +66,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.stdin.on('data', c => { raw += c }).on('end', () => {
     let input = {}
     try { input = JSON.parse(raw) } catch { /* nothing piped */ }
-    let branch
-    try { branch = /^ref: refs\/heads\/(.+)$/m.exec(readFileSync(join(input.workspace?.current_dir ?? process.cwd(), '.git', 'HEAD'), 'utf8'))?.[1] } catch { /* not a repo */ }
-    process.stdout.write(`${line(input, settings, Date.now(), branch)}\n`)
+    process.stdout.write(`${line(input, settings, Date.now(), branchOf(input.workspace?.current_dir ?? process.cwd()))}\n`)
   })
 }

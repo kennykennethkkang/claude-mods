@@ -1,0 +1,3 @@
+# LF everywhere: Git for Windows would check the scripts out with CRLF.
+* text=auto eol=lf
+*.vsix binary

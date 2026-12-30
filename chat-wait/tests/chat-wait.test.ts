@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface } from 'claude-code'
 
-import { waitBand, checkText, editClash, editDenial, matchTargets, MAX_BLOCKS, outcomeOf, peersOf, resetCache, stopReason, waitStep, waitsOn } from '../hooks/register.tsx'
+import { waitBand, checkText, editClash, editDenial, matchTargets, MAX_BLOCKS, outcomeOf, peersOf, noteTranscript, resetCache, stopReason, waitStep, waitsOn } from '../hooks/register.tsx'
 
 const ME = 'me-0000-1111'
 const state = (over: Record<string, unknown> = {}) => ({
@@ -60,7 +60,7 @@ test('an edit clashes with a live chat that edited the same file lately, not wit
 })
 
 // A fake engine: one Switchboard window holding /r, and a hub that answers from `hub`.
-function fakeEngine(hub: { states: unknown[]; posts: Record<string, unknown>[]; now?: number[]; onPost?: (b: Record<string, unknown>) => void }) {
+function fakeEngine(hub: { states: unknown[]; posts: Record<string, unknown>[]; now?: number[]; onPost?: (b: Record<string, unknown>) => void; queue?: string[] }) {
   let t = 0
   const nows = hub.now ?? [1_060_000]
   const kept: Record<string, unknown> = {}
@@ -73,7 +73,7 @@ function fakeEngine(hub: { states: unknown[]; posts: Record<string, unknown>[]; 
       list: async () => [{ name: 'w.json', kind: 'file' }],
       read: async () => JSON.stringify({ port: 9, workspace: '/r', hubToken: 'tok' }),
     },
-    process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    process: { run: async (argv: string[]) => ({ exitCode: 0, stdout: argv[0] === 'grep' ? (hub.queue ?? []).join('\n') : '', stderr: '' }) },
     http: {
       fetch: async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
         if (init?.method === 'POST') {
@@ -414,4 +414,30 @@ test('band matches Windows project paths and displays normalised file names', ()
     todos: { 'C:\\Users\\k\\repo': {} },
   }) as never
   expect(waitBand(s, ME, true, 1, 200, 'repo')).toBe('Waiting on hub.ts in hub engineer to finish, then this to-do runs')
+})
+
+const op = (operation: string, at = 2_000) => JSON.stringify({ type: 'queue-operation', operation, timestamp: new Date(at).toISOString() })
+
+test('stop lets the turn end while a prompt is queued, and holds the wait again once it was taken', async () => {
+  resetCache()
+  noteTranscript('/u/t.jsonl', 1_000)
+  const hub = { states: [stopState()], posts: [] as Record<string, unknown>[], queue: [op('enqueue')] }
+  const $ = fakeEngine(hub)
+  expect(await stopReason($, false)).toBeUndefined()
+  expect(hub.posts).toEqual([])
+  hub.queue = [op('enqueue'), op('dequeue')]
+  expect(await stopReason($, false)).toMatch(/^You are waiting on/)
+  // Left over from the process before a resume.
+  hub.queue = [op('enqueue', 500)]
+  expect(await stopReason($, false)).toMatch(/^You are waiting on/)
+})
+
+test('chats_wait returns early for a queued prompt and keeps the link', async () => {
+  resetCache()
+  noteTranscript('/u/t.jsonl', 1_000)
+  const hub = { states: [state()], posts: [] as Record<string, unknown>[], queue: [op('enqueue')] }
+  const text = await waitStep(fakeEngine(hub), { chats: ['aaaa'], reason: 'x' })
+  expect(text).toContain('message is queued')
+  expect(text).toContain('chats_wait again')
+  expect(hub.posts.map(p => p.kind)).toEqual(['link'])
 })

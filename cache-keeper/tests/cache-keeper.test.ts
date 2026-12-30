@@ -201,6 +201,23 @@ test('a chat that exits tells Switchboard it is off', async ($, on) => {
   expect(r.cache().at(-1)).toMatchObject({ state: 'off', sessionId: 'chat-1' })
 })
 
+test('a frozen window holds the end of a chat, or a turn, two seconds at most', async ($, on) => {
+  const r = rig($, on)
+  await r.start()
+  await r.turn()
+  r.slowPosts(new Promise(() => {}))
+  let done = 0
+  void $.turn.start({ text: 'go', turnId: 't2' }).then(() => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).then(() => { done++ })
+  await r.clock.settle()
+  expect(done).toBe(0)
+  await r.clock.advance(2_000)
+  expect(done).toBe(1)
+  void $.session.end({ reason: 'prompt_input_exit', sessionId: 'chat-1', resume: {} as never }).then(() => { done++ })
+  await r.clock.settle()
+  await r.clock.advance(2_000)
+  expect(done).toBe(2)
+})
+
 test('no ping while Switchboard holds the chat at its usage limit; the keep goes off', async ($, on) => {
   let limits: object = { windows: [] }
   const r = rig($, on, [], false, () => limits)

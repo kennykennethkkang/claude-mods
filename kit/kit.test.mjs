@@ -2,7 +2,7 @@
 // settings merge, and which files never leave this machine.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CODEX_MAP, codexAgent, CODEX_AGENT_HEADER, procs, DENY, exportManifest, exportSkills, keyLine, newestVsix, isSecretFile, idleRc, launchAgent, rcLogin, rcPath, rcSpawn, startupVbs, mergeSettings, oldRcPids, planSetup, RC_NAME, rcArgs, rcExitNote, rcPattern, pathRules, PATH_RULE_MARK, rulesAction, rulesTargets, staleRc, withPathRules, withDeny, withTrust, releaseChecksumMatches } from './kit.mjs'
+import { CODEX_MAP, codexAgent, CODEX_AGENT_HEADER, procs, DENY, exportManifest, exportSkills, keyLine, newestVsix, isSecretFile, idleRc, launchAgent, rcLogin, rcPath, rcSpawn, startupVbs, mergeSettings, oldRcPids, planSetup, RC_NAME, rcArgs, rcName, rcExitNote, rcPattern, pathRules, PATH_RULE_MARK, rulesAction, rulesTargets, staleRc, withPathRules, withDeny, withTrust, releaseChecksumMatches } from './kit.mjs'
 
 const settings = {
   model: 'opus', theme: 'dark', autoCompactWindow: 200000, skillListingMaxDescChars: 300, remoteControlAtStartup: true,
@@ -113,20 +113,21 @@ test('a rerun drops the deny entries an older kit wrote', () => {
 })
 
 test('one Remote Control server for the machine, sharing its folder, in bypass mode', () => {
-  assert.equal(RC_NAME, 'Mac')
-  assert.deepEqual(rcArgs(), ['remote-control', '--name', 'Mac', '--spawn', 'same-dir', '--permission-mode', 'bypassPermissions'])
+  // Both computers show on the phone, each under its own name.
+  assert.deepEqual([rcName('darwin'), rcName('win32')], ['Mac', 'Windows'])
+  assert.deepEqual(rcArgs(), ['remote-control', '--name', RC_NAME, '--spawn', 'same-dir', '--permission-mode', 'bypassPermissions'])
   assert.ok(new RegExp(rcPattern(RC_NAME)).test(`claude ${rcArgs().join(' ')}`))
   assert.ok(!new RegExp(rcPattern(RC_NAME)).test('claude remote-control --name agent-flow --spawn worktree'))
 })
 
-test('per-repo servers from before the single one are picked out to stop, Mac is kept', () => {
-  const out = '101 claude remote-control --name agent-flow --spawn worktree --permission-mode bypassPermissions\n102 claude remote-control --name Mac --spawn same-dir --permission-mode bypassPermissions\n103 claude remote-control --name Mac2 --spawn worktree\n104 node pgrep remote-control --name\n'
+test('per-repo servers from before the single one are picked out to stop, this computer\'s own is kept', () => {
+  const out = `101 claude remote-control --name agent-flow --spawn worktree --permission-mode bypassPermissions\n102 claude remote-control --name ${RC_NAME} --spawn same-dir --permission-mode bypassPermissions\n103 claude remote-control --name ${RC_NAME}2 --spawn worktree\n104 node pgrep remote-control --name\n`
   assert.deepEqual(oldRcPids(out), [101, 103])
   assert.deepEqual(oldRcPids(''), [])
 })
 
 test('old Windows Claude shims and absolute paths are matched', () => {
-  assert.deepEqual(oldRcPids('12 C:\\Users\\k\\AppData\\Roaming\\npm\\claude.cmd remote-control --name Old\n13 "C:\\Tools\\claude.exe" remote-control --name Mac'), [12])
+  assert.deepEqual(oldRcPids('12 C:\\Users\\k\\AppData\\Roaming\\npm\\claude.cmd remote-control --name Old\n13 "C:\\Tools\\claude.exe" remote-control --name ' + RC_NAME), [12])
   assert.deepEqual(oldRcPids('14 "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\k\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js" remote-control --name Old\n15 C:\\Windows\\system32\\cmd.exe /d /s /c "claude.cmd remote-control --name Old2"\n16 C:\\bin\\other.exe remote-control --name X'), [14, 15])
 })
 
@@ -315,6 +316,49 @@ test('redact.ts and scan.mjs hold the same secret patterns', async () => {
   const mine = block('../usage-meter/hooks/redact.ts')
   assert.ok(mine.length > 20)
   assert.deepEqual(block('./skills/improve-system/scripts/scan.mjs'), mine)
+})
+
+// A copy of the kit in a scratch folder, so --export writes there; PATH is empty, so nothing installs.
+test('setup.mjs: a JSON file that does not parse stops it and nothing is written', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const root = mkdtempSync(join(tmpdir(), 'kit-json-'))
+  const kit = join(root, 'kit'), home = join(root, 'home')
+  const broken = '{ "model": "opus", "env": { "K": "keep-me" }, }'
+  mkdirSync(kit); mkdirSync(home)
+  for (const n of ['setup.mjs', 'kit.mjs', 'codex-hooks.mjs', 'manifest.json']) cpSync(fileURLToPath(new URL(n, import.meta.url)), join(kit, n))
+  writeFileSync(join(kit, 'switchboard-0.0.1.vsix'), '')
+  const manifest = readFileSync(join(kit, 'manifest.json'), 'utf8')
+  const run = (...a) => spawnSync(process.execPath, [join(kit, 'setup.mjs'), ...a], { encoding: 'utf8', env: { HOME: home, USERPROFILE: home, PATH: '' } })
+  try {
+    for (const [file, flags] of [
+      ['.claude/settings.json', ['--permissions-only']], ['.claude/settings.json', []], ['.claude/settings.json', ['--export']],
+      ['.claude/plugins/known_marketplaces.json', ['--export']], ['.codex/hooks.json', ['--codex-hooks-only']], ['.codex/hooks.json', []],
+    ]) {
+      const path = join(home, file), dir = join(path, '..'), what = `${file} ${flags}`
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path, broken)
+      const r = run(...flags)
+      assert.equal(r.status, 1, what)
+      assert.equal(r.stderr.trim().split('\n').at(-1), `${path} does not parse as JSON, so it was left alone. Fix it and run this again.`, what)
+      assert.equal(readFileSync(path, 'utf8'), broken, what)
+      assert.deepEqual(readdirSync(dir), [file.split('/').at(-1)], what)
+      assert.equal(readFileSync(join(kit, 'manifest.json'), 'utf8'), manifest, what)
+      rmSync(join(home, file.split('/')[0]), { recursive: true })
+    }
+    // No file yet is fine, and so is a good one: what it holds stays.
+    assert.equal(run('--permissions-only').status, 0)
+    const path = join(home, '.claude/settings.json')
+    writeFileSync(path, '{ "model": "opus", "env": { "K": "keep-me" } }')
+    assert.equal(run('--permissions-only').status, 0)
+    const after = JSON.parse(readFileSync(path, 'utf8'))
+    assert.equal(after.model, 'opus')
+    assert.equal(after.env.K, 'keep-me')
+    assert.equal(after.permissions.defaultMode, 'bypassPermissions')
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 // PATH is empty and HOME is a scratch folder, so a guard that fails cannot touch this machine.
