@@ -6,6 +6,7 @@ import { creditsIn, deliver, dietOf, jevRun, ownerOf, poll } from '../hooks/feed
 import { branchFor } from '../hooks/branch-name.ts'
 import { branchOf, endsAsking, handoffDenial, keepError, maybeHandoff, nearFull, notePlan, noteTasks, pausePrompt, restoreFeed } from '../hooks/handoff.ts'
 import { ensureOpenTasks, handoffNote, summaryOf } from '../hooks/handoff-note.ts'
+import { cuttable, holdNotice, noteCutShell, scriptsGone, unhalt } from '../hooks/halt.ts'
 import { discover, homeOf, norm, targetsOf } from '../hooks/hub.ts'
 import { carryGoal, gateShell, indefiniteAsk, indefiniteDenial, indefiniteOn, indefiniteStop, noteCut, noteWrap, retryCut, saysStop } from '../hooks/indefinite.ts'
 import { cutAgain, heldNow, holdDenial, holdLine, holdTick, hubHold, noteActive, overLimit, takeResume, untilText } from '../hooks/limits.ts'
@@ -14,7 +15,7 @@ import { redact } from '../hooks/redact.ts'
 import { liveShells, noteShell, shellsDone } from '../hooks/shells.ts'
 import { LIMIT_TEXT, codexDenial, codexOutDenial } from '../hooks/codex-first.ts'
 import { register, timerWork } from '../hooks/register.ts'
-import { held, live, st } from '../hooks/state.ts'
+import { feed, held, live, st } from '../hooks/state.ts'
 import { classify, readSmart, smartPick as smartModelPick } from '../hooks/smart.ts'
 
 test('no new subagent while the computer is nearly out of memory', () => {
@@ -1790,6 +1791,145 @@ test('a compaction from Switchboard leaves no idle chat with open tasks: it is t
   expect(prompts.length).toBe(1)
 })
 
+/** A chat mid-turn, its engine calls logged in order; abort ends the turn unless ends is false. */
+function stopRig(id: string, ends = true) {
+  const did: string[] = []
+  const $ = {
+    env: { get: async () => '/u' },
+    session: { id: async () => id, cwd: async () => '/u/Armasu' },
+    clock: { now: async () => 9.97e12, sleep: async () => undefined },
+    store: { get: async () => undefined, set: async () => undefined },
+    fs: { list: async () => [{ name: 'a-1.json', kind: 'file', mtimeMs: 0 }], read: async () => JSON.stringify({ port: 7, workspace: '/u/Armasu', hubToken: 't' }) },
+    agent: { list: async () => [{ id: 'ag1', status: 'running' }, { id: 'ag2', status: 'completed' }] },
+    turn: { abort: async ({ turnId }: { turnId: string }) => { did.push(`abort ${turnId}`); if (!ends) throw new Error('no'); noteCutShell({ backgroundTaskId: 'sh1', backgroundedByTurnAbort: true }); feed.turn = undefined } },
+    tool: { call: async (e: { tool: string; task_id: string }) => { did.push([e.tool, e.task_id].filter(Boolean).join(' ')); return {} } },
+    http: { fetch: async (_: string, init?: { body?: string }) => { did.push(String(JSON.parse(init?.body ?? '{}').kind)); return { status: 200, ok: true, text: '{}' } } },
+  } as unknown as EngineInterface
+  return { $, did }
+}
+
+test('a stop ends the turn, then the subagents and the command it cut, and says so', async () => {
+  const { $, did } = stopRig('stop-1')
+  await restoreFeed($)
+  feed.turn = 't1'
+  st.cut = { tries: 1, due: 5 }
+  await deliver($, [{ id: 's', kind: 'stop' }])
+  expect(did).toEqual(['abort t1', 'REPL', 'TaskStop ag1', 'TaskStop sh1', 'stopped'])
+  expect(st.cut).toBeUndefined()
+  // The notice of what it stopped must not start the chat again; the next message carries it, once.
+  expect(await holdNotice($, '<task-notification>x')).toBe(true)
+  expect(await unhalt($)).toEqual(['<task-notification>x'])
+  expect(await unhalt($)).toEqual([])
+  expect(await holdNotice($, '<task-notification>y')).toBe(false)
+})
+
+test('a stop with no turn running still ends the subagents', async () => {
+  const { $, did } = stopRig('stop-2')
+  await restoreFeed($)
+  feed.turn = undefined
+  await deliver($, [{ id: 's', kind: 'stop' }])
+  expect(did).toEqual(['REPL', 'TaskStop ag1', 'stopped'])
+  await unhalt($)
+})
+
+test('a turn that does not end is reported, and nothing is held back', async () => {
+  const { $, did } = stopRig('stop-3', false)
+  await restoreFeed($)
+  feed.turn = 't3'
+  await deliver($, [{ id: 's', kind: 'stop' }])
+  feed.turn = undefined
+  expect(did).toEqual(['abort t3', 'stop-failed'])
+  expect(await holdNotice($, 'x')).toBe(false)
+})
+
+test('a message that waited starts the next turn at once: the stop is done and does not wait for that turn', async () => {
+  const { $, did } = stopRig('stop-4')
+  await restoreFeed($)
+  let kind = {}
+  Object.assign($, { turn: { abort: async () => { feed.turn = 't5'; Object.assign($, { agent: { list: async () => [{ id: 'new', status: 'running' }] } }) } }, http: { fetch: async (_: string, init?: { body?: string }) => { kind = JSON.parse(init?.body ?? '{}'); return { status: 200, ok: true, text: '{}' } } } })
+  feed.turn = 't4'
+  await deliver($, [{ id: 's', kind: 'stop' }])
+  feed.turn = undefined
+  expect(did).toEqual(['REPL', 'TaskStop ag1'])
+  expect(kind).toMatchObject({ kind: 'stopped', next: true })
+  await unhalt($)
+})
+
+test('a script of a stopped chat neither goes on nor starts a turn; the next message does', async ($, on) => {
+  on('env.get', () => ({ value: '/u' }))
+  on('session.id', () => ({ value: 'stop-5' }))
+  on('session.cwd', () => ({ value: '/u/Armasu' }))
+  on('clock.now', () => ({ value: 9e12 }))
+  on('fs.list', () => ({ value: [] }))
+  on('fs.read', () => ({ value: '' }))
+  const ran: string[] = [], ended: string[] = []
+  on('tool.call', (_, e) => { ran.push(String(e.tool)); return { result: {} } })
+  on('turn.abort', (_, e) => { ended.push(e.turnId); return { value: undefined } })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
+  // The hooks keep their own state, so the stop comes in as a reloaded chat finds it.
+  const kept = storeOn(on as never, { feeds: { 'stop-5': { halted: [], at: 9e12 } } })
+  const halted = () => (kept.get('feeds') as Record<string, { halted?: string[] }>)['stop-5']!.halted
+  expect(JSON.stringify(await $.tool.call({ tool: 'Bash', command: 'ls' } as never))).toContain('The chat is stopped')
+  await $.turn.start({ text: '', turnId: 'script' } as never)
+  expect(ended).toEqual(['script'])
+  expect(halted()).toEqual([])
+  await $.turn.start({ text: 'go on', turnId: 'next' } as never)
+  expect(ended).toEqual(['script'])
+  expect(halted()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+  expect(ran).toEqual(['Bash'])
+})
+
+test('a stop cuts the call a script waits for, and the script is told so', async () => {
+  const { $ } = stopRig('stop-6')
+  await restoreFeed($)
+  feed.turn = undefined
+  const cut = cuttable(new Promise(() => {}))
+  await deliver($, [{ id: 's', kind: 'stop' }])
+  expect(await cut).toEqual({ deny: 'The chat is stopped.' })
+  expect(st.scriptCalls.size).toBe(0)
+  expect(await cuttable(Promise.resolve('done'))).toBe('done')
+  // The next reply's scripts wait for the mark; one of the stopped reply is ended while it waits.
+  expect(await scriptsGone($, AbortSignal.abort())).toBe(false)
+  let waits = 0
+  let at = 9.97e12
+  Object.assign($, { clock: { now: async () => at, sleep: async () => { waits++ } }, fs: { read: async () => 'the mark of another chat' } })
+  expect(await scriptsGone($, new AbortController().signal)).toBe(false)
+  waits = 0
+  Object.assign($, { fs: { read: async () => (waits < 3 ? '' : `${st.clearing}\nthe mark of another chat`) } })
+  expect(await scriptsGone($, new AbortController().signal)).toBe(true)
+  expect([waits, st.clearing]).toEqual([3, ''])
+  // A mark that never comes does not lock the chat for good.
+  st.clearing = 'stop-6-9970000000000'
+  at += 120_000
+  Object.assign($, { fs: { read: async () => '' } })
+  expect(await scriptsGone($, new AbortController().signal)).toBe(true)
+  await unhalt($)
+})
+
+test('a turn that starts with no text after a picture or a command is not a script ending', async ($, on) => {
+  on('env.get', () => ({ value: '/u' }))
+  on('session.id', () => ({ value: 'stop-7' }))
+  on('session.cwd', () => ({ value: '/u/Armasu' }))
+  on('clock.now', () => ({ value: 9e12 }))
+  on('fs.list', () => ({ value: [] }))
+  on('fs.read', () => ({ value: '' }))
+  const ended: string[] = []
+  on('turn.abort', (_, e) => { ended.push(e.turnId); return { value: undefined } })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  // The picture was sent over the running turn, then Stop ended that turn.
+  storeOn(on as never, { feeds: { 'stop-7': { halted: [], turn: 'old', at: 9e12 } } })
+  await $.prompt.submit({ text: '', wait: false, origin: { kind: 'composer' } } as never)
+  await $.turn.start({ text: '', turnId: 'picture' } as never)
+  expect(ended).toEqual([])
+})
+
+test('a command moved to the background with no stop is left running', () => {
+  noteCutShell({ backgroundTaskId: 'sh2', backgroundedByTurnAbort: true })
+  expect(st.cutShells).toEqual([])
+})
+
 // Same table as switchboard extension/test/progress.test.ts (askedQuestion); keep the two in step.
 const ENDS_ASKING: [string, boolean][] = [
   ['Which one?\n\n```\nnpm test\n```\n', true],
@@ -2050,6 +2190,22 @@ test('an idle chat is unpaused at the reset but sent no prompt', async () => {
   await holdTick($)
   expect(s.prompts).toEqual([])
   expect(s.status.at(-1)).toBeUndefined()
+})
+
+test('a stopped chat is not resumed at the reset; its next message starts it', async () => {
+  const reset = (hb += 1e9) + 3_600_000
+  const { $, s } = holdDouble({ id: 'hold-stop', windows: [{ kind: 'five_hour', percentUsed: 99, resetsAt: new Date(reset).toISOString() }] })
+  Object.assign($, { agent: { list: async () => [] }, tool: { call: async () => ({}) } })
+  await noteActive($)
+  await holdTick($)
+  await deliver($, [{ id: 's', kind: 'stop' }])
+  s.now = reset + 1_000
+  await holdTick($)
+  expect(s.prompts).toEqual([])
+  expect(s.status.at(-1)).toBeUndefined()
+  await deliver($, [{ id: 'p', kind: 'prompt', text: 'go on' }])
+  expect(s.prompts).toEqual(['go on'])
+  await unhalt($)
 })
 
 test('a chat whose turn ended just before the hold started is resumed at the reset', async () => {
