@@ -51,6 +51,7 @@ What it does, so you do not redo it by hand:
 One Jev run is not enough to pick a design. In a 2026-11-19 bench with planted defects, Jev alone crowned the cluttered side and the ambiguous empty state with high confidence, and was blind to misleading copy. The panel alone crowned cosmetic near-ties. Together they gave 7 of 8 right, 0 wrong and 0 false winners on 4 controls, out of sample.
 
 1. Run Jev twice with the same `--seed`: options in order, then reversed. With 3 or 4 options, rotate so each option is shown first once.
+   Under Local only, start with one order of `--n 100`. If 90 or more are "no preference", stop Jev there and report "no winner", with the panel's reasons. Before any longer run, compare the pilot's "full run about N min" line with your time limit; if it does not fit, lower `--n` or skip it.
 2. Run `--panel --balanced` once with the same options and device mix (30 haiku personas, no dollar cost). `--balanced` shows each option first to an equal share of personas, so position bias cancels exactly instead of by chance. If first-shown rate is over 60% without it, the panel result does not count.
 3. A winner only when every Jev order and the panel name the same option. Otherwise report "no winner" and read the panel's why lines for what to fix. When Jev and the panel disagree, trust neither.
 4. Treat a Jev win for the busier option as a warning: Jev prefers more controls.
